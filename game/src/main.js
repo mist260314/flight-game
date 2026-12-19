@@ -16,6 +16,10 @@ import {
 } from './render.js';
 import { drawHUD, drawTitle, drawLogbook, drawResults, drawPaused, formatTime } from './ui.js';
 import { PostSound } from './sound.js';
+import {
+  createEventDirector, stepEvents, eventModifiers, onEventDelivery,
+  drawEventOverlay,
+} from './aurora-events.js';
 
 const canvas = document.getElementById('sky');
 const ctx = canvas.getContext('2d');
@@ -54,6 +58,11 @@ function loadRoute(index) {
   game.world = generateRoute(ROUTES[index]);
   game.plane = createPlane(ROUTES[index], game.difficulty);
   game.sky = createSky(ROUTES[index].seed, VIEW_W, VIEW_H);
+  // Night happenings: the same route seed deals the same sequence of
+  // surges, festivals, meteor windows and urgent postmarks.
+  game.events = createEventDirector((ROUTES[index].seed || 1) + 7919, {
+    villages: game.world.targets.map((t) => t.village),
+  });
   game.landmarksPassed = 0;
   game.hookChimed = false;
   game.wasInThermalIce = false;
@@ -204,6 +213,28 @@ function step(dt) {
     altitude: plane.y,
     wind: route.wind[plane.y < 140 ? 0 : plane.y < 320 ? 1 : 2],
   });
+  // Advance the night's happenings and let them touch the flight:
+  // a surge band the wing is riding lends lift and clears rime.
+  if (game.events) {
+    const openVillages = world.targets.filter((t) => !t.done).map((t) => t.village);
+    const notices = stepEvents(game.events, dt, {
+      planeY: plane.y,
+      landed: !!plane.landed,
+      targetsRemaining: openVillages.length,
+      openVillages,
+    });
+    for (const notice of notices) {
+      if (notice.type === 'expired') {
+        popup(VIEW_W / 2, 196, 'URGENT POSTMARK MISSED — NO PENALTY', '#ff9a7a', 16);
+      }
+    }
+    const mods = eventModifiers(game.events, { planeY: plane.y, landed: !!plane.landed });
+    if (!plane.landed && !plane.dead) {
+      plane.vy += mods.liftAccel * dt;
+      if (mods.iceMelt > 0) plane.ice = Math.max(0, plane.ice - mods.iceMelt * dt);
+    }
+    game.eventLabels = mods.labels;
+  }
   sound.update(plane.throttle, airspeed(plane, route), !plane.landed,
     game.sky.intensity * (route.weather?.aurora ?? 1), plane.gustNow || 0);
   if (Math.abs(plane.gustNow || 0) > 3.4 && Math.random() < dt * 0.7) {
@@ -338,6 +369,17 @@ function settleParcel(p) {
     game.delivered += 1;
     const pts = comboPoints(points, game.combo);
     game.score += pts;
+    // Night happenings pay on top: festival village, meteor window,
+    // urgent postmark, or a signing made inside the surge band.
+    if (game.events) {
+      const paid = onEventDelivery(game.events, {
+        village: target.village, grade, basePoints: pts, planeY: game.plane.y,
+      });
+      if (paid.bonus > 0) {
+        game.score += paid.bonus;
+        popup(VIEW_W / 2, 196, paid.reasons.join(' · '), '#8ef0c8', 17);
+      }
+    }
     game.combo = nextCombo(game.combo, true);
     popup(clamp(sx, 160, VIEW_W - 160), clamp(sy - 70, 120, VIEW_H - 160),
       `${grade} · ${target.village} +${pts}`, grade === 'BULLSEYE' ? '#ffe9a8' : '#bfe8b0', grade === 'BULLSEYE' ? 27 : 22);
@@ -506,7 +548,11 @@ function render(now) {
 
   if (game.screen === 'title') drawTitle(ctx, game, time);
   else if (game.screen === 'logbook') { drawTitle(ctx, game, time); drawLogbook(ctx, game); }
-  else if (game.screen === 'flying') { drawHUD(ctx, game); if (game.paused) drawPaused(ctx); }
+  else if (game.screen === 'flying') {
+    drawHUD(ctx, game);
+    if (game.events) drawEventOverlay(ctx, game.events, VIEW_W, VIEW_H, game.cam.y);
+    if (game.paused) drawPaused(ctx);
+  }
   else if (game.screen === 'results') { drawHUD(ctx, game); drawResults(ctx, game); }
 }
 

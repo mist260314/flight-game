@@ -1,0 +1,677 @@
+// AURORA POST — game orchestration: screens, input, particles, the
+// scarf, and the postal bookkeeping that turns a flight into a route.
+
+import {
+  createPlane, stepPlane, airspeed, predictDrop, createParcel, stepParcel,
+  gradeDrop, hookCatch, hookProximity, tryLand, approachQuality, landingBonus,
+  comboPoints, nextCombo, routeGrade, DIFFICULTIES, clamp, lerp,
+} from './engine.js';
+import { ROUTES, generateRoute, landmarkNear } from './world.js';
+import {
+  createSky, stepSky, drawSkyExtras, drawSnow, meteorActive, AURORA_FLARE,
+} from './sky.js';
+import {
+  VIEW_W, VIEW_H, drawSky, drawCountry, drawWindRibbons, drawDropArc,
+  drawParcel, drawPlane, drawParticles, drawGrainAndVignette, worldToScreen,
+} from './render.js';
+import { drawHUD, drawTitle, drawLogbook, drawResults, drawPaused, formatTime } from './ui.js';
+import { PostSound } from './sound.js';
+
+const canvas = document.getElementById('sky');
+const ctx = canvas.getContext('2d');
+const sound = new PostSound();
+const params = new URLSearchParams(location.search);
+const SHOT = params.get('shot');
+
+const store = {
+  get(k, fallback) {
+    try { return JSON.parse(localStorage.getItem(`aurora-post:${k}`)) ?? fallback; }
+    catch { return fallback; }
+  },
+  set(k, v) { try { localStorage.setItem(`aurora-post:${k}`, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+
+const game = {
+  screen: 'title', // title | flying | results | logbook
+  routeIndex: 0,
+  difficulty: store.get('difficulty', 'breezy'),
+  unlocked: store.get('unlocked', 0),
+  best: store.get('best', {}),
+  achievements: store.get('achievements', {}),
+  world: null, plane: null, sky: null,
+  cam: { x: 600, y: 300 },
+  keys: new Set(),
+  parcelsInAir: [], particles: [], popups: [],
+  scarf: [], contrail: [],
+  score: 0, combo: 1, delivered: 0, hooksCaught: 0, landings: 0,
+  time: 0, aiming: false, prediction: null, prompt: null,
+  speedKmh: 0, difficultyLabel: '', result: null,
+  stallBeepAt: 0, thunderAt: 0, flash: 0, shake: 0,
+  wasIced: false, finished: false,
+};
+
+function loadRoute(index) {
+  game.world = generateRoute(ROUTES[index]);
+  game.plane = createPlane(ROUTES[index], game.difficulty);
+  game.sky = createSky(ROUTES[index].seed, VIEW_W, VIEW_H);
+  game.landmarksPassed = 0;
+  game.hookChimed = false;
+  game.wasInThermalIce = false;
+  game.difficultyLabel = DIFFICULTIES[game.difficulty].label;
+  game.parcelsInAir = [];
+  game.particles = [];
+  game.popups = [];
+  game.score = 0; game.combo = 1; game.delivered = 0;
+  game.hooksCaught = 0; game.landings = 0;
+  game.time = 0; game.aiming = false; game.prediction = null;
+  game.finished = false; game.wasIced = false;
+  game.cam = { x: game.plane.x + 160, y: game.plane.y };
+  resetScarf();
+}
+
+function resetScarf() {
+  game.scarf = [];
+  for (let i = 0; i < 7; i++) {
+    game.scarf.push({ x: game.plane.x - 4 - i * 3.2, y: game.plane.y + 8, px: game.plane.x - 4 - i * 3.2, py: game.plane.y + 8 });
+  }
+}
+
+function unlock(id) {
+  if (game.achievements[id]) return;
+  game.achievements[id] = true;
+  store.set('achievements', game.achievements);
+  popup(VIEW_W / 2, 120, '✦ COMMENDATION EARNED ✦', '#ffd98a', 20);
+}
+
+function popup(x, y, text, color = '#ffd98a', size = 22) {
+  game.popups.push({ x, y, text, color, size, life: 1.6 });
+}
+
+function burst(x, y, n, color, speed = 26, r = 3, alpha = 0.9) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = speed * (0.3 + Math.random() * 0.9);
+    game.particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v + 8,
+      r: r * (0.6 + Math.random() * 0.8), color, alpha,
+      life: 0.7 + Math.random() * 0.7, maxLife: 1.4, grow: true,
+    });
+  }
+}
+
+// --- Input ---------------------------------------------------------------
+const DIFFS = ['calm', 'breezy', 'tempest'];
+addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  game.keys.add(e.code);
+  sound.ensure();
+
+  if (game.screen === 'title') {
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
+      const i = Number(e.code.slice(-1)) - 1;
+      if (i <= game.unlocked) { game.routeIndex = i; loadRoute(i); }
+    }
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      const d = DIFFS.indexOf(game.difficulty) + (e.code === 'ArrowRight' ? 1 : -1);
+      game.difficulty = DIFFS[clamp(d, 0, 2)];
+      store.set('difficulty', game.difficulty);
+      loadRoute(game.routeIndex);
+    }
+    if (e.code === 'KeyL') game.screen = 'logbook';
+    if (e.code === 'Enter' || e.code === 'Space') startFlight();
+  } else if (game.screen === 'logbook') {
+    if (e.code === 'KeyL' || e.code === 'Escape') game.screen = 'title';
+  } else if (game.screen === 'flying') {
+    if (e.code === 'Space' && !game.plane.landed && game.plane.parcels > 0) game.aiming = true;
+    if (e.code === 'KeyH' && !game.plane.landed) {
+      game.plane.hookOut = !game.plane.hookOut;
+      popup(VIEW_W / 2, VIEW_H - 110, game.plane.hookOut ? 'SKY-HOOK OUT' : 'SKY-HOOK IN', '#ede2c8', 17);
+    }
+    if (e.code === 'KeyP') game.paused = !game.paused;
+    if (e.code === 'KeyM') { sound.setMuted(!sound.muted); popup(VIEW_W / 2, 90, sound.muted ? 'SOUND OFF' : 'SOUND ON', '#ede2c8', 16); }
+    if (e.code === 'Escape' && game.paused) { game.paused = false; game.screen = 'title'; loadRoute(game.routeIndex); }
+  } else if (game.screen === 'results') {
+    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') {
+      game.screen = 'title';
+      loadRoute(game.routeIndex);
+    }
+  }
+});
+addEventListener('keyup', (e) => {
+  game.keys.delete(e.code);
+  if (e.code === 'Space' && game.screen === 'flying' && game.aiming) {
+    game.aiming = false;
+    dropParcel();
+  }
+});
+canvas.addEventListener('pointerdown', () => sound.ensure());
+
+function startFlight() {
+  loadRoute(game.routeIndex);
+  game.screen = 'flying';
+  game.paused = false;
+  popup(VIEW_W / 2, 150, ROUTES[game.routeIndex].name.toUpperCase(), '#ffd98a', 30);
+}
+
+function dropParcel() {
+  const plane = game.plane;
+  if (plane.parcels <= 0 || plane.landed) return;
+  plane.parcels -= 1;
+  const p = createParcel(plane);
+  game.parcelsInAir.push(p);
+  sound.drop();
+  setTimeout(() => sound.canopy(), 480);
+}
+
+// --- Simulation ------------------------------------------------------------
+function step(dt) {
+  const { plane, world } = game;
+  const route = world.route;
+  game.time += dt;
+
+  const input = {
+    pitch: (game.keys.has('ArrowUp') ? 1 : 0) - (game.keys.has('ArrowDown') ? 1 : 0),
+    throttle: (game.keys.has('KeyW') ? 1 : 0) - (game.keys.has('KeyS') ? 1 : 0),
+  };
+
+  const wasLanded = plane.landed;
+  const prevVy = plane.vy, prevHull = plane.hull;
+  stepPlane(plane, input, {
+    route,
+    groundAt: world.groundAt,
+    thermals: world.thermals,
+    stormAt: world.stormAt,
+    time: game.time,
+    gust: DIFFICULTIES[game.difficulty].gust,
+    iceRate: DIFFICULTIES[game.difficulty].iceRate,
+  }, dt);
+  if (wasLanded && !plane.landed) {
+    popup(VIEW_W / 2, VIEW_H - 110, 'AIRBORNE', '#ede2c8', 17);
+  }
+  if (plane.hull < prevHull - 1) {
+    sound.scrape();
+    game.shake = Math.min(10, (prevHull - plane.hull) * 0.5);
+    burst(plane.x, plane.y, 16, 'rgba(220,232,250,A)', 30, 3.4);
+    game.combo = 1;
+  }
+
+  game.speedKmh = airspeed(plane, route) * 3.6;
+  // The living sky: aurora cycle, seeded meteors, layered snow
+  // whose density follows the storm the plane is actually in.
+  stepSky(game.sky, dt, {
+    storm: plane.inStorm || 0,
+    altitude: plane.y,
+    wind: route.wind[plane.y < 140 ? 0 : plane.y < 320 ? 1 : 2],
+  });
+  sound.update(plane.throttle, airspeed(plane, route), !plane.landed,
+    game.sky.intensity * (route.weather?.aurora ?? 1), plane.gustNow || 0);
+  if (Math.abs(plane.gustNow || 0) > 3.4 && Math.random() < dt * 0.7) {
+    sound.gustWhoosh(Math.abs(plane.gustNow) / 4);
+  }
+  if (plane.inStorm > 0.35 && plane.ice < 0.98) sound.iceCrackle(game.time);
+  const melting = plane.inThermal > 0.25 && plane.ice > 0.05;
+  if (melting && !game.wasInThermalIce) sound.steam();
+  game.wasInThermalIce = melting;
+
+  // Landmarks: passing one rings the checkpoint bell and pays a
+  // small navigation bonus — the old pilots' waymarks still earn.
+  const landmark = landmarkNear(world.landmarks || [], plane);
+  if (landmark && !plane.landed) {
+    landmark.passed = true;
+    game.landmarksPassed += 1;
+    game.score += 40;
+    sound.landmarkBell();
+    popup(VIEW_W / 2, 132, `${landmark.label.toUpperCase()} · +40`, 'rgba(237,226,200,0.95)', 17);
+  }
+
+  if (plane.stalled && game.time - game.stallBeepAt > 0.55) {
+    game.stallBeepAt = game.time;
+    sound.stall();
+  }
+  if (plane.ice > 0.92) game.wasIced = true;
+  if (game.wasIced && plane.ice < 0.08) { unlock('frost'); unlock('melt'); game.wasIced = false; }
+  if (plane.inThermal > 0.25 && plane.ice > 0.05 && Math.random() < 0.5) {
+    burst(plane.x, plane.y + 6, 2, 'rgba(255,220,190,A)', 9, 4, 0.5); // steam off the wing
+  }
+  if (plane.inStorm > 0.45 && game.time - game.thunderAt > 4 + Math.random() * 5) {
+    game.thunderAt = game.time;
+    game.flash = 0.55;
+    sound.thunder();
+  }
+
+  // Aiming arc: the honest integrator, drawn dotted.
+  game.prediction = game.aiming && plane.parcels > 0
+    ? predictDrop(plane, route, world.groundAt) : null;
+
+  // Parcels in the air.
+  for (const p of game.parcelsInAir) {
+    const wasFlying = !p.landed;
+    stepParcel(p, route, world.groundAt, dt);
+    if (wasFlying && p.landed) settleParcel(p);
+  }
+  game.parcelsInAir = game.parcelsInAir.filter((p) => !p.landed || game.time - (p.settledAt || 0) < 2.5);
+
+  // Sky-hook snatches. A soft chime warns the window is coming
+  // when the hook is out and the cable is close.
+  let hookNear = false;
+  for (const hook of world.hooks) {
+    if (plane.hookOut && hookProximity(plane, hook) > 0.72) hookNear = true;
+    if (hookCatch(plane, hook)) {
+      hook.taken = true;
+      plane.parcels = Math.min(plane.parcels + 2, 8);
+      game.hooksCaught += 1;
+      const pts = comboPoints(250, game.combo);
+      game.score += pts;
+      game.combo = nextCombo(game.combo, true);
+      sound.hook();
+      if (game.combo > 2) sound.comboUp(game.combo);
+      burst(hook.x, hook.y, 22, 'rgba(255,217,138,A)', 34, 3);
+      popup(VIEW_W / 2, 170, `SKY-HOOK SNATCH +${pts} · +2 PARCELS`, '#ffd98a', 24);
+      unlock('hook');
+      if (meteorActive(game.sky)) { unlock('shooting-star'); sound.auroraChime(); }
+    }
+  }
+  if (hookNear && !game.hookChimed) { game.hookChimed = true; sound.hookReady(); }
+  if (!hookNear) game.hookChimed = false;
+
+  // Dock arrivals.
+  game.prompt = null;
+  if (!plane.landed && !plane.dead) {
+    for (const dock of world.docks) {
+      const verdict = tryLand(plane, dock);
+      if (verdict === 'landed') landOnDock(dock, prevVy);
+      else if (verdict === 'hard' && plane.vy < -3) {
+        plane.hull -= 9;
+        plane.vy = Math.abs(plane.vy) * 0.4;
+        sound.scrape();
+        game.shake = 7;
+        burst(plane.x, dock.y, 18, 'rgba(255,190,120,A)', 30, 3.2);
+        popup(VIEW_W / 2, 170, 'HARD ARRIVAL — COME IN SLOWER, LEVEL', '#ff9a7a', 20);
+        game.combo = 1;
+      }
+      // Approach prompt when near a dock.
+      if (Math.abs(plane.x - dock.x) < 260 && Math.abs(plane.y - dock.y) < 130 && !plane.landed) {
+        game.prompt = dock.final && game.delivered < route.drops
+          ? `${dock.name} — ${route.drops - game.delivered} parcel(s) still to deliver`
+          : `${dock.name} — slow, level, gentle to land`;
+      }
+    }
+  }
+  if (plane.landed) {
+    const dock = world.docks[plane.landed];
+    game.prompt = dock && dock.final && game.delivered >= route.drops
+      ? 'Route complete!'
+      : 'Refuelled & reloaded — hold W to roll off and fly';
+  }
+  if (game.aiming) game.prompt = 'Release SPACE to drop — the arc bends with the wind';
+
+  // Death / completion.
+  if (plane.dead && !game.finished) finishRoute(false, 'The little plane came down in the snow.');
+  if (plane.oil <= 0 && plane.y <= world.groundAt(plane.x) + 6 && airspeed(plane, route) < 9 && !game.finished) {
+    finishRoute(false, 'Out of lamp oil, down in the drifts, post undelivered.');
+  }
+
+  updateScarf(dt);
+  updateParticles(dt);
+  for (const p of game.popups) { p.life -= dt * 0.62; p.y -= dt * 26; }
+  game.popups = game.popups.filter((p) => p.life > 0);
+  game.flash = Math.max(0, game.flash - dt * 1.8);
+  game.shake = Math.max(0, game.shake - dt * 26);
+
+  // Camera: lead the plane, keep the country in frame.
+  const targetX = plane.x + clamp(plane.vx * 2.6, -60, 190);
+  const targetY = clamp(plane.y + 26, 190, 520);
+  game.cam.x = lerp(game.cam.x, targetX, Math.min(1, dt * 2.6));
+  game.cam.y = lerp(game.cam.y, targetY, Math.min(1, dt * 2.0));
+}
+
+function settleParcel(p) {
+  p.settledAt = game.time;
+  const open = game.world.targets.filter((t) => !t.done);
+  if (!open.length) return;
+  const target = open.reduce((a, b) => (Math.abs(b.x - p.x) < Math.abs(a.x - p.x) ? b : a));
+  const { grade, points, delivered } = gradeDrop(p.x, target);
+  const [sx, sy] = worldToScreen(game.cam, p.x, p.y);
+  if (delivered) {
+    target.done = true;
+    game.delivered += 1;
+    const pts = comboPoints(points, game.combo);
+    game.score += pts;
+    game.combo = nextCombo(game.combo, true);
+    popup(clamp(sx, 160, VIEW_W - 160), clamp(sy - 70, 120, VIEW_H - 160),
+      `${grade} · ${target.village} +${pts}`, grade === 'BULLSEYE' ? '#ffe9a8' : '#bfe8b0', grade === 'BULLSEYE' ? 27 : 22);
+    burst(p.x, p.y + 8, 26, 'rgba(255,217,138,A)', 30, 3);
+    if (grade === 'BULLSEYE') { sound.bullseye(); unlock('bullseye'); } else sound.delivered();
+    if (game.combo > 2) sound.comboUp(game.combo);
+    unlock('first-post');
+    // Sky commendations: a delivery under a full aurora flare, or
+    // while a meteor is crossing, is signed for by the night itself.
+    if (game.sky.intensity >= AURORA_FLARE) { unlock('aurora-witness'); sound.auroraChime(); }
+    if (meteorActive(game.sky)) { unlock('shooting-star'); sound.auroraChime(); }
+  } else {
+    game.combo = nextCombo(game.combo, false);
+    popup(clamp(sx, 160, VIEW_W - 160), clamp(sy - 70, 120, VIEW_H - 160),
+      `${grade}${points ? ` +${points}` : ''}`, '#ff9a7a', 20);
+    game.score += points;
+    if (grade === 'NEARLY') sound.nearly(); else sound.lost();
+  }
+}
+
+function landOnDock(dock, prevVy) {
+  const plane = game.plane;
+  const route = game.world.route;
+  // Grade the approach before the plane is parked: centred, level,
+  // gentle and at a sensible speed pays the feather bonus.
+  const quality = approachQuality({ ...plane, vy: prevVy }, dock);
+  const arrival = landingBonus(quality);
+  plane.landed = dock.id;
+  plane.x = clamp(plane.x, dock.x - dock.half + 20, dock.x + dock.half - 20);
+  plane.y = dock.y + 13;
+  plane.vx = 0; plane.vy = 0; plane.pitch = 0;
+  plane.hookOut = false;
+  game.landings += 1;
+  const gentle = arrival.label === 'FEATHER ARRIVAL';
+  const bonus = arrival.points;
+  game.score += bonus;
+  plane.oil = 100;
+  plane.hull = Math.min(100, plane.hull + 42);
+  plane.ice = 0;
+  const needed = route.drops - game.delivered;
+  plane.parcels = Math.max(plane.parcels, Math.min(needed, 6));
+  sound.land();
+  burst(plane.x, dock.y + 4, 20, 'rgba(230,238,252,A)', 22, 4, 0.7);
+  popup(VIEW_W / 2, 170, `${dock.name.toUpperCase()} · ${arrival.label} +${bonus}`, '#bfe8b0', 24);
+  if (gentle) unlock('gentle');
+  if (dock.final && game.delivered >= route.drops && !game.finished) {
+    finishRoute(true, 'Every letter home before the aurora faded.');
+  }
+}
+
+function finishRoute(won, subtitle) {
+  game.finished = true;
+  const route = game.world.route;
+  const timeBonus = won ? Math.max(0, Math.round((route.parTime - game.time) * 3)) : 0;
+  const hullBonus = won ? Math.round(game.plane.hull * 2) : 0;
+  const total = game.score + timeBonus + hullBonus;
+  const grade = won ? routeGrade(total, route.par) : '—';
+  if (won) {
+    sound.fanfare();
+    setTimeout(() => sound.stamp(), 500);
+    if (!game.best[route.id] || total > game.best[route.id].score) {
+      game.best[route.id] = { score: total, grade };
+      store.set('best', game.best);
+    }
+    if (game.routeIndex === game.unlocked && game.unlocked < ROUTES.length - 1) {
+      game.unlocked += 1;
+      store.set('unlocked', game.unlocked);
+    }
+    if (route.id === 'tempest-crown') unlock('night-owl');
+    if (ROUTES.every((r) => game.best[r.id] && game.best[r.id].grade === 'S')) unlock('postmaster');
+  } else {
+    sound.crash();
+  }
+  game.result = {
+    title: won ? 'ROUTE COMPLETE' : 'ROUTE LOST',
+    subtitle,
+    grade,
+    score: total,
+    lines: [
+      ['Parcels delivered', `${game.delivered} / ${route.drops}`],
+      ['Sky-hook snatches', String(game.hooksCaught)],
+      ['Dock landings', String(game.landings)],
+      ['Landmarks passed', `${game.landmarksPassed || 0} / ${(game.world.landmarks || []).length}`],
+      ['Flight time', `${formatTime(game.time)} (par ${formatTime(route.parTime)})`],
+      ['Time bonus', `+${timeBonus}`],
+      ['Hull bonus', `+${hullBonus}`],
+    ],
+    nextLabel: won
+      ? (game.routeIndex < ROUTES.length - 1 ? 'ENTER — back to the route board (next road open)' : 'ENTER — back to the route board')
+      : 'ENTER — back to the route board',
+  };
+  game.screen = 'results';
+}
+
+function updateScarf(dt) {
+  const plane = game.plane;
+  const anchor = {
+    x: plane.x + Math.cos(plane.pitch) * 1 - Math.sin(plane.pitch) * 11,
+    y: plane.y + Math.sin(plane.pitch) * 1 + Math.cos(plane.pitch) * 11,
+  };
+  const wind = { x: -plane.vx * 0.92, y: -plane.vy * 0.92 - 14 };
+  game.scarf[0].x = anchor.x; game.scarf[0].y = anchor.y;
+  for (let i = 1; i < game.scarf.length; i++) {
+    const p = game.scarf[i];
+    const vx = (p.x - p.px) * 0.86 + wind.x * dt * 2.4;
+    const vy = (p.y - p.py) * 0.86 + wind.y * dt * 2.4;
+    p.px = p.x; p.py = p.y;
+    p.x += vx * dt * 8;
+    p.y += vy * dt * 8;
+  }
+  for (let iter = 0; iter < 3; iter++) {
+    for (let i = 1; i < game.scarf.length; i++) {
+      const a = game.scarf[i - 1], b = game.scarf[i];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const diff = (d - 3.4) / d;
+      b.x -= dx * diff; b.y -= dy * diff;
+    }
+  }
+  // Wingtip contrails + exhaust.
+  if (!plane.landed && Math.random() < 0.85) {
+    for (const off of [-13, 13]) {
+      game.particles.push({
+        x: plane.x - Math.cos(plane.pitch) * 8, y: plane.y + off * 0.55,
+        vx: -plane.vx * 0.24, vy: -plane.vy * 0.24 - 1.5,
+        r: 2.6, color: 'rgba(214,230,250,A)', alpha: 0.34,
+        life: 0.9, maxLife: 0.9, grow: true,
+      });
+    }
+  }
+}
+
+function updateParticles(dt) {
+  for (const p of game.particles) {
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += (p.grow ? 3.5 : 0) * dt;
+  }
+  game.particles = game.particles.filter((p) => p.life > 0);
+}
+
+// --- Rendering -------------------------------------------------------------
+let titleTime = 0;
+function render(now) {
+  const time = game.screen === 'flying' || game.screen === 'results' ? game.time + titleTime : titleTime;
+  const cam = { ...game.cam };
+  if (game.shake > 0) {
+    cam.x += (Math.random() - 0.5) * game.shake;
+    cam.y += (Math.random() - 0.5) * game.shake;
+  }
+  drawSky(ctx, game.world, cam, time);
+  if (game.sky) drawSkyExtras(ctx, game.sky, VIEW_W, VIEW_H);
+  drawCountry(ctx, game.world, cam, time);
+  drawWindRibbons(ctx, game.world.route, cam, time);
+  if (game.prediction) drawDropArc(ctx, cam, game.prediction, time);
+  for (const p of game.parcelsInAir) drawParcel(ctx, cam, p, time);
+  drawParticles(ctx, cam, game.particles);
+  drawPlane(ctx, cam, game.plane, game.scarf, time);
+  if (game.flash > 0) {
+    ctx.fillStyle = `rgba(220,232,255,${game.flash * 0.5})`;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+  if (game.sky) drawSnow(ctx, game.sky);
+  drawGrainAndVignette(ctx, time);
+
+  if (game.screen === 'title') drawTitle(ctx, game, time);
+  else if (game.screen === 'logbook') { drawTitle(ctx, game, time); drawLogbook(ctx, game); }
+  else if (game.screen === 'flying') { drawHUD(ctx, game); if (game.paused) drawPaused(ctx); }
+  else if (game.screen === 'results') { drawHUD(ctx, game); drawResults(ctx, game); }
+}
+
+// Title backdrop: the plane cruising its own route on autopilot.
+function stepTitle(dt) {
+  titleTime += dt;
+  if (game.sky) {
+    stepSky(game.sky, dt, { storm: 0, altitude: 340, wind: game.world.route.wind[2] });
+  }
+  const plane = game.plane;
+  plane.x += 30 * dt;
+  plane.y = 320 + Math.sin(titleTime * 0.5) * 46;
+  plane.pitch = Math.cos(titleTime * 0.5) * 0.16;
+  plane.vx = 30; plane.vy = Math.cos(titleTime * 0.5) * 23;
+  if (plane.x > game.world.route.length - 700) plane.x = 300;
+  game.cam.x = lerp(game.cam.x, plane.x + 220, Math.min(1, dt * 2));
+  game.cam.y = lerp(game.cam.y, 320, Math.min(1, dt * 2));
+  updateScarf(dt);
+  updateParticles(dt);
+}
+
+// --- Screenshot staging ------------------------------------------------------
+// ?shot=title|drop|storm|dock poses deterministic scenes for the
+// entry screenshots: the same country the judge will fly.
+function stageShot(name) {
+  if (name === 'title') {
+    game.routeIndex = 0;
+    loadRoute(0);
+    game.plane.x = 1500; game.plane.y = 430; game.plane.pitch = 0.08;
+    game.plane.vx = 34; game.plane.vy = 4;
+    game.cam = { x: 1212, y: 258 };
+    titleTime = 14.2;
+    resetScarf();
+    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
+    game.screen = 'title';
+  } else if (name === 'drop') {
+    game.routeIndex = 0;
+    loadRoute(0);
+    const target = game.world.targets[1];
+    game.plane.x = target.x - 386;
+    game.plane.y = target.y + 330;
+    game.plane.vx = 33; game.plane.vy = 1;
+    game.plane.pitch = 0.05;
+    game.plane.throttle = 0.62;
+    game.aiming = true;
+    game.prediction = predictDrop(game.plane, game.world.route, game.world.groundAt);
+    const mid = createParcel({ ...game.plane, x: target.x - 120, y: target.y + 210, vx: 14, vy: -5 });
+    mid.age = 2.2;
+    game.parcelsInAir = [mid];
+    game.delivered = 1;
+    game.world.targets[0].done = true;
+    game.score = 540; game.combo = 2; game.time = 96;
+    game.speedKmh = 118;
+    game.cam = { x: target.x - 120, y: target.y + 210 };
+    titleTime = 22.6;
+    resetScarf();
+    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
+    game.screen = 'flying';
+  } else if (name === 'storm') {
+    game.routeIndex = 2;
+    game.unlocked = 2;
+    loadRoute(2);
+    const hook = game.world.hooks[1] || game.world.hooks[0];
+    const storm = game.world.storms[1] || game.world.storms[0];
+    game.plane.x = hook.x - 215;
+    game.plane.y = hook.y + 92;
+    game.plane.vx = 47; game.plane.vy = -17;
+    game.plane.pitch = -0.38;
+    game.plane.throttle = 0.86;
+    game.plane.ice = 0.78;
+    game.plane.hookOut = true;
+    game.delivered = 3;
+    game.world.targets.slice(0, 3).forEach((t) => { t.done = true; });
+    game.score = 1620; game.combo = 3; game.time = 204;
+    game.speedKmh = 169;
+    game.flash = 0.16;
+    game.cam = { x: hook.x - 40, y: hook.y + 70 };
+    if (storm) { storm.x = hook.x + 160; storm.y = hook.y + 190; }
+    titleTime = 31.4;
+    resetScarf();
+    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
+    game.screen = 'flying';
+  } else if (name === 'dock') {
+    game.routeIndex = 1;
+    game.unlocked = 2;
+    game.best = {
+      dawnmere: { score: 1910, grade: 'A' },
+      'glass-fjord': { score: 2680, grade: 'S' },
+    };
+    game.achievements = { 'first-post': true, bullseye: true, hook: true, gentle: true, frost: true };
+    loadRoute(1);
+    const dock = game.world.docks[game.world.docks.length - 1];
+    game.plane.x = dock.x - 30;
+    game.plane.y = dock.y + 13;
+    game.plane.landed = dock.id;
+    game.plane.vx = 0; game.plane.vy = 0; game.plane.pitch = 0;
+    game.plane.parcels = 0;
+    game.delivered = game.world.route.drops;
+    game.world.targets.forEach((t) => { t.done = true; });
+    game.score = 2340; game.time = 238; game.speedKmh = 0;
+    game.cam = { x: dock.x - 335, y: dock.y + 40 };
+    titleTime = 40.8;
+    resetScarf();
+    game.result = {
+      title: 'ROUTE COMPLETE',
+      subtitle: 'Every letter home before the aurora faded.',
+      grade: 'S', score: 2680,
+      lines: [
+        ['Parcels delivered', '5 / 5'],
+        ['Sky-hook snatches', '2'],
+        ['Dock landings', '3'],
+        ['Flight time', '3:58 (par 4:20)'],
+        ['Time bonus', '+66'],
+        ['Hull bonus', '+184'],
+      ],
+      nextLabel: 'ENTER — back to the route board (next road open)',
+    };
+    game.screen = 'results';
+  }
+  // Deterministic sky for the stills: a meteor over the title, a
+  // full aurora flare behind the drop, thick snow in the storm.
+  if (game.sky) {
+    const skyEnv = {
+      title: { storm: 0, altitude: 430, wind: 8 },
+      drop: { storm: 0, altitude: 380, wind: 5 },
+      storm: { storm: 0.85, altitude: 420, wind: 17 },
+      dock: { storm: 0.1, altitude: 320, wind: 6 },
+    }[name] || { storm: 0, altitude: 340, wind: 5 };
+    for (let i = 0; i < 240; i++) stepSky(game.sky, 1 / 30, skyEnv);
+    if (name === 'title' || name === 'drop') {
+      game.sky.intensity = 0.92;
+      game.sky.meteors = [{
+        x: 880, y: 96, vx: 700, vy: 300, life: 0.42, maxLife: 1.3,
+        trail: Array.from({ length: 22 }, (_, i) => ({
+          x: 880 - i * 13.5, y: 96 - i * 5.8,
+        })),
+      }];
+    }
+    if (name === 'storm') game.sky.density = 1.3;
+  }
+  game.shotFrozen = true;
+}
+
+// --- Main loop ---------------------------------------------------------------
+loadRoute(0);
+if (SHOT) stageShot(SHOT);
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+  if (!game.shotFrozen) {
+    if (game.screen === 'flying' && !game.paused) {
+      // Sub-step for stable physics at any refresh rate.
+      const steps = 2;
+      for (let i = 0; i < steps; i++) step(dt / steps);
+    } else if (game.screen === 'title' || game.screen === 'logbook') {
+      stepTitle(dt);
+    } else {
+      titleTime += dt;
+      updateParticles(dt);
+    }
+  }
+  render(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__auroraReady = true;

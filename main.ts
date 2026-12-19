@@ -38,7 +38,16 @@
 //   postmarked logbook with grades and ten commendations, brass
 //   gauges, a verlet scarf, film grain and WebAudio-synthesised
 //   sound (engine, wind, aurora shimmer, ice crackle, combo ladder).
-//   No assets, no network: index.html plus six ES modules, 29 tests.
+//   On top of the weather sits a night-shift event director
+//   (game/src/aurora-events.js): each route seed deals a sequence of
+//   timed happenings — an aurora surge that pools charged air in one
+//   drifting altitude band (ride it for lift and clear wings), a
+//   shooting-star mail window that pays a growing streak per signing,
+//   a village festival that rewards delivering to the lantern-lit
+//   village first, and an urgent-parcel postmark clock that pays by
+//   the seconds to spare and never punishes a miss. Announced by a
+//   banner, tracked by a countdown ribbon, scored on delivery.
+//   No assets, no network: index.html plus seven ES modules, 47 tests.
 
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

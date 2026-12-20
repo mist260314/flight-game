@@ -24,7 +24,7 @@ export const ROUTES = [
     wind: [2, 5, 8], par: 1500, parTime: 210,
     brief: 'Four parcels for the lake villages. Gentle wind, warm chimneys, one sky-hook over the narrows.',
     storms: 0, hooks: 1, drops: 4, docks: 3,
-    sky: ['#0b1021', '#16283f', '#1b334b'],
+    sky: ['#141d3d', '#274a72', '#7a6a8e'],
     weather: { aurora: 0.9, snow: 0.5, note: 'Clear aurora, light snow' },
   },
   {
@@ -33,7 +33,7 @@ export const ROUTES = [
     wind: [-3, 6, 13], par: 2100, parTime: 260,
     brief: 'Five parcels down a fjord where the low wind runs backwards. Mind the first storm cell over the ice.',
     storms: 2, hooks: 2, drops: 5, docks: 4,
-    sky: ['#0a0f24', '#14263e', '#1d3a52'],
+    sky: ['#101a3c', '#21456e', '#6d6390'],
     weather: { aurora: 0.75, snow: 0.8, note: 'Aurora through fjord mist' },
   },
   {
@@ -42,7 +42,7 @@ export const ROUTES = [
     wind: [4, -7, 17], par: 2800, parTime: 320,
     brief: 'Six parcels over the crown of the storm. Every band of wind argues with the next; the thermals are your friends.',
     storms: 4, hooks: 3, drops: 6, docks: 4,
-    sky: ['#080d20', '#101f38', '#1a3049'],
+    sky: ['#0d1736', '#1c3c66', '#5f5c8c'],
     weather: { aurora: 1.0, snow: 1.15, note: 'Full flare between storm cells' },
   },
 ];

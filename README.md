@@ -5,16 +5,31 @@
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/mist260314/flight-game/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
 **AURORA POST — Letters Above the Snowline.** A complete, original flight
-game for the desktop browser: pilot a little mail biplane through aurora
-skies, delivering parcels to snowbound villages by lantern light.
+game for the browser: race **Vesper**, the teal night courier who has
+held the snowline record for eleven winters, down three dawn-lit postal
+routes — delivering parcels to snowbound villages by lantern light while
+she flies a wingspan ahead of you, in sight from the first second.
 
 This is real flying, not a shooter in a plane costume. Pitch, throttle,
 lift and drag all argue with each other; haul the nose up too slowly and
 the wing **stalls** — sooner still when your belly is full of parcels or
 **rime ice** has crept over the wing in a storm cell. Dive through a
-warm chimney **thermal** to melt the ice and climb for free.
+warm chimney **thermal** to melt the ice and climb for free. Tuck in
+behind Vesper and her **slipstream** takes hold — drag falls away, the
+air between the two biplanes streaks teal, and the little plane surges
+past her. She weaves to shake you off. She is never cruel; she is worse:
+she is encouraging, on the wireless, the whole way home.
 
-Three original mechanics carry the routes:
+Four original mechanics carry the routes:
+
+- **The Vesper race.** A rival AI post plane on every route, rubber-banded
+  with a story: far ahead she eases off and sightsees, passed she opens
+  the throttle. Strung down her line are **aurora hoops** — rings of
+  charged dawn-light. Thread one for points, combo and a gust under the
+  wing; thread the bright heart and it pays nearly double. Beat her to
+  the final dock for a postmarked bonus. Race position, hoop count and
+  slipstream state live in the HUD; her contrail marks her line through
+  the sky.
 
 - **Wind-layered parachute drops.** Wind lives in three altitude bands
   (drawn as flowing ribbons). Hold SPACE and a dotted arc — run by the
@@ -28,12 +43,14 @@ Three original mechanics carry the routes:
   (visible rime, higher stall speed, weaker lift); geothermal vents and
   village chimneys shed the ice in a cloud of steam.
 
-Fly **three postal routes** — The Dawnmere Run, The Glass Fjord (where
-the low wind runs backwards) and The Tempest Crown (every wind band
-argues with the next) — across three postings (Calm / Breezy / Tempest).
-Land gently on floating lantern docks to refuel lamp oil, reload parcels
-and patch the hull; finish with a postmarked grade (S/A/B/C/D) in the
-**Postal Logbook**, with ten commendations to earn.
+Fly **three postal routes, all open from the first morning** — The
+Dawnmere Run, The Glass Fjord (where the low wind runs backwards) and
+The Tempest Crown (every wind band argues with the next) — across three
+postings (Calm / Breezy / Tempest). No sealed cards: difficulty is the
+pilot's choice, never a locked door. Land gently on floating lantern
+docks to refuel lamp oil, reload parcels and patch the hull; finish with
+a postmarked grade (S/A/B/C/D) in the **Postal Logbook**, with ten
+commendations to earn and Vesper's verdict stamped beside your score.
 
 The sky itself is alive: the **aurora breathes** on a slow flare cycle
 (deliver under a full flare, or as a **shooting star** crosses, for a
@@ -45,11 +62,15 @@ pass. Villages have named keepers who sign for the mail; approaches are
 graded (feather arrivals pay more); the HUD names your wind band, states
 your ice in words and estimates your lamp-oil range.
 
-Brass gauges, a stamped manifest, a route ribbon, a verlet pilot scarf,
-wingtip contrails and fully synthesised WebAudio sound (engine putter,
-wind by airspeed, aurora shimmer, ice crackle, combo ladder, thunder) —
-no assets, no network, no build step: `index.html` plus six ES modules,
-29 tests (`node --test tests/engine.test.mjs tests/sky.test.mjs`).
+The last hour before dawn, painted in canvas: indigo melting to a
+peach-and-rose eastern horizon, smooth aurora ribbons with bright hems,
+snow country lit blue-grey with a warm rim, villages glowing amber.
+Brass gauges, a stamped manifest, a route ribbon, a race chip, a verlet
+pilot scarf, wingtip contrails and fully synthesised WebAudio sound
+(engine putter, wind by airspeed, aurora shimmer, hoop bells, slipstream
+hum, ice crackle, combo ladder, thunder) — no assets, no network, no
+build step: `index.html` plus eight ES modules, 56 tests
+(`node --test tests/*.test.mjs`).
 
 ## Controls
 
@@ -63,6 +84,7 @@ no assets, no network, no build step: `index.html` plus six ES modules,
 | M | Mute |
 | 1–3, ←/→, ENTER | Route, posting, take off (title screen) |
 | L | Postal Logbook |
+| Mouse / touch | Steer with the pointer; hold to aim, release to drop; click route cards to choose, click again to take off |
 
 ## Run it
 
@@ -71,7 +93,7 @@ node serve.ts
 # then open http://localhost:8080
 ```
 
-Or open `game/index.html` in a desktop browser. Tests: `node --test tests/engine.test.mjs`.
+Or serve `game/` with any static server. Tests: `node --test tests/*.test.mjs` (56 tests).
 
 ---
 

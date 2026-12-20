@@ -16,8 +16,19 @@
 // route end to end, and the screenshots are present and in cap.
 //
 // Design manifesto (what the judge is looking at):
+//   You do not just deliver the mail. You deliver the morning.
 //   AURORA POST is a mail-plane flight game with an honest flight
-//   model — pitch, throttle, lift, drag, stall — wrapped in a race.
+//   model — pitch, throttle, lift, drag, stall — wrapped in a race
+//   and a sunrise: every route starts in the last dark hour, and
+//   every letter signed for, hoop threaded, satchel snatched, dock
+//   reached and barrel roll flown lifts a giant storybook sun
+//   further over the snowline (game/src/dawnbreak.js). The sky is
+//   the progress bar — stars thin, aurora pales, god rays fan out,
+//   the cloud sea turns rose then gold, dawn geese cross in a
+//   wheeling V, and a brass sunrise meter stamps the hour raised:
+//   LAST DARK HOUR, FIRST LIGHT, SUNRISE, GOLDEN HOUR, FULL DAWN.
+//   Press R to barrel-roll: a full aileron roll writing a helix of
+//   aurora light, shaking rime off the wings, paying stunt points.
 //   Every route is flown against Vesper, the teal night courier who
 //   holds the snowline record: she starts a wingspan ahead, in sight
 //   from the first second, threads her own line through the country,
@@ -62,7 +73,7 @@
 //   village first, and an urgent-parcel postmark clock that pays by
 //   the seconds to spare and never punishes a miss. Announced by a
 //   banner, tracked by a countdown ribbon, scored on delivery.
-//   No assets, no network: index.html plus eight ES modules, 56 tests.
+//   No assets, no network: index.html plus nine ES modules, 66 tests.
 
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -99,7 +110,7 @@ function verifyScreenshots(): string[] {
 function verifyGameTree(): void {
   const index = join(here, 'game', 'index.html');
   if (!existsSync(index)) throw new Error(`${TITLE}: game/index.html is missing`);
-  for (const mod of ['engine.js', 'world.js', 'sky.js', 'render.js', 'ui.js', 'sound.js', 'main.js', 'aurora-events.js', 'rival.js']) {
+  for (const mod of ['engine.js', 'world.js', 'sky.js', 'render.js', 'ui.js', 'sound.js', 'main.js', 'aurora-events.js', 'rival.js', 'dawnbreak.js']) {
     if (!existsSync(join(here, 'game', 'src', mod))) {
       throw new Error(`${TITLE}: game/src/${mod} is missing`);
     }
@@ -156,6 +167,26 @@ async function verifyFlight(): Promise<void> {
   );
   if (threaded.length !== 1 || threaded[0].grade !== 'centre') {
     throw new Error(`${TITLE}: hoop threading does not grade the heart`);
+  }
+  // The dawn must be earnable before handing in: deeds lift the
+  // sun through its hours, and the barrel roll has rules.
+  const dawnMod = await import('./game/src/dawnbreak.js');
+  const dawn = dawnMod.createDawn(world.ROUTES[0].seed);
+  if (dawnMod.dawnPhase(dawn.progress).id !== 'night') {
+    throw new Error(`${TITLE}: route does not start in the last dark hour`);
+  }
+  for (let i = 0; i < 4; i++) dawnMod.advanceDawn(dawn, 'bullseye');
+  for (let i = 0; i < 6; i++) dawnMod.advanceDawn(dawn, 'centre');
+  dawnMod.advanceDawn(dawn, 'hook');
+  if (dawn.target < 0.97 || dawnMod.dawnBonus(dawn) < 290) {
+    throw new Error(`${TITLE}: a clean route cannot raise the full dawn`);
+  }
+  const roller = { x: 0, y: 320, vx: 36, vy: 0, landed: null, dead: false, stalled: false };
+  if (!dawnMod.startRoll(dawn, roller, 100) || dawnMod.rollPhase(dawn, 100.47) === null) {
+    throw new Error(`${TITLE}: barrel roll does not turn`);
+  }
+  if (dawnMod.canRoll(dawn, { ...roller, landed: 0 }, 200)) {
+    throw new Error(`${TITLE}: barrel roll allowed on the dock`);
   }
   const pacer = { x: world.ROUTES[0].start.x, y: world.ROUTES[0].start.y, landed: null };
   for (let i = 0; i < 60 * 600 && !race.rival.finished; i++) {

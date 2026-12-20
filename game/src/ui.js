@@ -143,6 +143,7 @@ export function drawHUD(ctx, game) {
   }
 
   drawRouteRibbon(ctx, game);
+  drawRaceChip(ctx, game);
 
   // Warnings, centre-top, stamped in red.
   const warn = plane.stalled ? '⚠ STALL — NOSE DOWN'
@@ -180,6 +181,41 @@ export function drawHUD(ctx, game) {
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
+}
+
+// The race chip, top-right: where you stand against Vesper, how
+// many of her aurora hoops you have threaded, and whether her
+// slipstream has hold of you. The race is always on screen
+// because the race is always happening.
+function drawRaceChip(ctx, game) {
+  if (!game.racePos) return;
+  const x = VIEW_W - 326, y = 16, w = 308, h = 74;
+  panel(ctx, x, y, w, h, 10);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(142,240,200,0.92)';
+  ctx.font = '700 12px Georgia, serif';
+  ctx.fillText('✦ THE VESPER RACE', x + 16, y + 24);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffd98a';
+  ctx.font = '700 13px Georgia, serif';
+  ctx.fillText(`◯ ${game.hoopsThreadedCount ?? 0}/${game.hoopsTotal ?? 0} hoops`, x + w - 16, y + 24);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PARCH;
+  ctx.font = '700 18px Georgia, serif';
+  ctx.fillText(game.racePos.label, x + 16, y + 50);
+  if (game.slipLabel) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#8ef0c8';
+    ctx.font = '700 12.5px Georgia, serif';
+    ctx.fillText(`≋ ${game.slipLabel}`, x + 16, y + 67);
+  } else if (game.vesperLine && game.time - (game.vesperLineAt ?? -99) < 7) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(237,226,200,0.78)';
+    ctx.font = 'italic 11.5px Georgia, serif';
+    const line = game.vesperLine.length > 52 ? `${game.vesperLine.slice(0, 51)}…` : game.vesperLine;
+    ctx.fillText(line, x + 16, y + 67);
+  }
+  ctx.textAlign = 'left';
 }
 
 function bar(ctx, x, y, w, label, t, color) {
@@ -255,7 +291,7 @@ export function formatTime(sec) {
 
 export function drawTitle(ctx, game, time) {
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(6,9,20,0.34)';
+  ctx.fillStyle = 'rgba(6,9,20,0.16)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   // Title block, upper-left negative space.
   ctx.fillStyle = '#ffd98a';
@@ -274,33 +310,35 @@ export function drawTitle(ctx, game, time) {
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(64, 228); ctx.lineTo(470, 228); ctx.stroke();
 
-  // Route cards.
+  // Route cards. Every post road is open from the first morning:
+  // Vesper races all three, and a sealed card is just a game
+  // refusing to be played. Difficulty is the pilot's choice,
+  // never a locked door.
   ROUTES.forEach((route, i) => {
     const x = 64 + i * 272, y = 268, w = 252, h = 168;
     const selected = game.routeIndex === i;
-    const locked = i > game.unlocked;
     panel(ctx, x, y, w, h, 12);
     if (selected) {
       ctx.strokeStyle = '#ffd98a';
       ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.roundRect(x - 3, y - 3, w + 6, h + 6, 14); ctx.stroke();
     }
-    ctx.fillStyle = locked ? 'rgba(237,226,200,0.4)' : PARCH;
+    ctx.fillStyle = PARCH;
     ctx.font = '700 18px Georgia, serif';
     ctx.fillText(`${i + 1}. ${route.name}`, x + 18, y + 36);
     ctx.font = '13px Georgia, serif';
-    ctx.fillStyle = locked ? 'rgba(237,226,200,0.35)' : 'rgba(237,226,200,0.8)';
-    wrapText(ctx, locked ? 'Finish the route before to open this post road.' : route.brief, x + 18, y + 60, w - 36, 18);
-    if (!locked && route.weather) {
+    ctx.fillStyle = 'rgba(237,226,200,0.86)';
+    wrapText(ctx, route.brief, x + 18, y + 60, w - 36, 18);
+    if (route.weather) {
       ctx.font = 'italic 12px Georgia, serif';
-      ctx.fillStyle = 'rgba(168,224,196,0.85)';
+      ctx.fillStyle = 'rgba(168,224,196,0.9)';
       ctx.fillText(`☄ ${route.weather.note}`, x + 18, y + h - 40);
     }
     const best = game.best[route.id];
     ctx.font = '700 14px Georgia, serif';
     ctx.fillStyle = '#ffd98a';
-    ctx.fillText(best ? `BEST ${best.score} · GRADE ${best.grade}` : locked ? 'SEALED' : 'NOT FLOWN YET', x + 18, y + h - 18);
-    if (best) drawPostmark(ctx, x + w - 44, y + 42, best.grade, -0.22);
+    ctx.fillText(best ? `BEST ${best.score} · GRADE ${best.grade}` : 'OPEN · RACE VESPER', x + 18, y + h - 18);
+    if (best) drawPostmark(ctx, x + w - 42, y + h - 46, best.grade, -0.22);
   });
 
   // Difficulty + controls, bottom.
@@ -322,9 +360,9 @@ export function drawTitle(ctx, game, time) {
   ctx.fillStyle = 'rgba(237,226,200,0.88)';
   ctx.font = '15px Georgia, serif';
   const lines = [
-    '↑ ↓  pitch the nose        W S  throttle        SPACE  hold to aim, release to drop',
-    'H  sky-hook out / in        P  pause        M  mute        1–3  route        ← →  posting',
-    'Pass the landmarks for +40 · deliver under an aurora flare or a meteor for a commendation',
+    '↑ ↓  pitch        W S  throttle        SPACE  hold to aim, release to drop        H  sky-hook',
+    'Mouse / touch: steer with the pointer, hold to aim the drop, release to let go',
+    'Race Vesper: thread her aurora hoops, tuck into her slipstream, beat her to the dock',
   ];
   lines.forEach((l, i) => ctx.fillText(l, 88, 586 + i * 23));
   ctx.fillStyle = '#ffd98a';
@@ -419,9 +457,9 @@ export function drawLogbook(ctx, game) {
 
 export function drawResults(ctx, game) {
   const r = game.result;
-  ctx.fillStyle = 'rgba(6,9,20,0.55)';
+  ctx.fillStyle = 'rgba(6,9,20,0.45)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  const x = VIEW_W / 2 - 330, y = 96, w = 660, h = 500;
+  const x = VIEW_W / 2 - 330, y = 70, w = 660, h = 566;
   panel(ctx, x, y, w, h, 16);
   ctx.textAlign = 'center';
   ctx.fillStyle = PARCH;

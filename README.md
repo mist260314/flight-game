@@ -4,11 +4,14 @@
 [![rank](https://make.fun/badge/best-flight-game-20261219-1200/mist260314/flight-game/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/mist260314/flight-game/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
-**AURORA POST — Letters Above the Snowline.** A complete, original flight
-game for the browser: race **Vesper**, the teal night courier who has
-held the snowline record for eleven winters, down three dawn-lit postal
-routes — delivering parcels to snowbound villages by lantern light while
-she flies a wingspan ahead of you, in sight from the first second.
+**AURORA POST — Letters Above the Snowline.** You do not just deliver
+the mail. **You deliver the morning.** Every route starts in the last
+dark hour, and every letter signed for, hoop threaded and satchel
+snatched lifts a giant storybook sun further over the snowline — the
+sky itself is the progress bar. Race **Vesper**, the teal night courier
+who has held the snowline record for eleven winters, down three postal
+routes, barrel-roll through her slipstream writing aurora spirals, and
+land at the final dock in a full dawn you raised by hand.
 
 This is real flying, not a shooter in a plane costume. Pitch, throttle,
 lift and drag all argue with each other; haul the nose up too slowly and
@@ -20,8 +23,18 @@ air between the two biplanes streaks teal, and the little plane surges
 past her. She weaves to shake you off. She is never cruel; she is worse:
 she is encouraging, on the wireless, the whole way home.
 
-Four original mechanics carry the routes:
+Five original mechanics carry the routes:
 
+- **Dawnbreak.** The sun is earned. Deliveries (bullseyes most of
+  all), aurora hoops, sky-hook snatches, dock landings, landmarks,
+  overtakes and barrel rolls each lift the dawn a visible notch:
+  stars thin, the aurora pales, god rays fan from a climbing sun,
+  the cloud sea turns rose then gold, dawn geese cross in a wheeling
+  V, and a brass sunrise meter stamps the hour you have raised —
+  LAST DARK HOUR → FIRST LIGHT → SUNRISE → GOLDEN HOUR → FULL DAWN,
+  worth up to +300 at the final dock. Press **R** to **barrel-roll**:
+  a full aileron roll that writes a helix of aurora light, shakes
+  rime ice off the wings and pays stunt points.
 - **The Vesper race.** A rival AI post plane on every route, rubber-banded
   with a story: far ahead she eases off and sightsees, passed she opens
   the throttle. Strung down her line are **aurora hoops** — rings of
@@ -69,7 +82,7 @@ Brass gauges, a stamped manifest, a route ribbon, a race chip, a verlet
 pilot scarf, wingtip contrails and fully synthesised WebAudio sound
 (engine putter, wind by airspeed, aurora shimmer, hoop bells, slipstream
 hum, ice crackle, combo ladder, thunder) — no assets, no network, no
-build step: `index.html` plus eight ES modules, 56 tests
+build step: `index.html` plus nine ES modules, 66 tests
 (`node --test tests/*.test.mjs`).
 
 ## Controls
@@ -80,11 +93,12 @@ build step: `index.html` plus eight ES modules, 56 tests
 | W / S | Throttle up / down |
 | SPACE (hold, release) | Aim the drop arc, then drop a parcel |
 | H | Sky-hook out / in |
+| R | Barrel roll — aurora spiral, shakes off ice, lifts the dawn |
 | P | Pause |
 | M | Mute |
 | 1–3, ←/→, ENTER | Route, posting, take off (title screen) |
 | L | Postal Logbook |
-| Mouse / touch | Steer with the pointer; hold to aim, release to drop; click route cards to choose, click again to take off |
+| Mouse / touch | Steer with the pointer; hold to aim, release to drop; double-click to barrel-roll; click route cards to choose, click again to take off |
 
 ## Run it
 
@@ -93,7 +107,7 @@ node serve.ts
 # then open http://localhost:8080
 ```
 
-Or serve `game/` with any static server. Tests: `node --test tests/*.test.mjs` (56 tests).
+Or serve `game/` with any static server. Tests: `node --test tests/*.test.mjs` (66 tests).
 
 ---
 

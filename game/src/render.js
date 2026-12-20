@@ -13,6 +13,7 @@
 // glance, from across the room.
 
 import { mulberry32, clamp, lerp, windAt } from './engine.js';
+import { dawnPalette } from './dawnbreak.js';
 
 export const VIEW_W = 1280, VIEW_H = 720;
 export const SCALE = 1.32; // px per metre
@@ -55,8 +56,12 @@ function ridgePath(ctx, cam, baseY, amp, freq, phase, color) {
   ctx.fill();
 }
 
-export function drawSky(ctx, world, cam, time) {
-  const [top, mid, hor] = world.route.sky;
+export function drawSky(ctx, world, cam, time, dawn = null) {
+  // Dawnbreak: when a dawn is being raised, the sky gradient is
+  // the morning itself — night indigo handing over to gold as
+  // letters land. Without one, the route's painted sky stands.
+  const pal = dawn ? dawnPalette(dawn.progress) : null;
+  const [top, mid, hor] = pal ? [pal.top, pal.mid, pal.hor] : world.route.sky;
   const grad = ctx.createLinearGradient(0, 0, 0, VIEW_H);
   grad.addColorStop(0, top);
   grad.addColorStop(0.55, mid);
@@ -68,20 +73,22 @@ export function drawSky(ctx, world, cam, time) {
   for (const s of world.stars) {
     const sx = ((s.x * 1600 - cam.x * 0.02) % 1600 + 1600) % 1600 - 160;
     const sy = s.y * VIEW_H;
-    const a = 0.35 + 0.4 * (0.5 + 0.5 * Math.sin(time * 1.7 + s.tw));
+    const a = (0.35 + 0.4 * (0.5 + 0.5 * Math.sin(time * 1.7 + s.tw)))
+      * (pal ? pal.starAlpha : 1);
     ctx.fillStyle = `rgba(230,238,255,${a.toFixed(3)})`;
     ctx.beginPath(); ctx.arc(sx, sy, s.r, 0, 7); ctx.fill();
   }
 
   // Moon with a halo, upper right.
   const mx = VIEW_W - 205 - (cam.x * 0.01) % 60, my = 108;
+  const moonA = pal ? pal.moonAlpha : 1;
   const halo = ctx.createRadialGradient(mx, my, 8, mx, my, 130);
-  halo.addColorStop(0, 'rgba(240,244,255,0.5)');
-  halo.addColorStop(0.25, 'rgba(200,215,255,0.16)');
+  halo.addColorStop(0, `rgba(240,244,255,${0.5 * moonA})`);
+  halo.addColorStop(0.25, `rgba(200,215,255,${0.16 * moonA})`);
   halo.addColorStop(1, 'rgba(200,215,255,0)');
   ctx.fillStyle = halo;
   ctx.fillRect(mx - 140, my - 140, 280, 280);
-  ctx.fillStyle = '#eef1f8';
+  ctx.fillStyle = `rgba(238,241,248,${moonA})`;
   ctx.beginPath(); ctx.arc(mx, my, 30, 0, 7); ctx.fill();
   ctx.fillStyle = 'rgba(180,190,215,0.5)';
   for (const [dx, dy, r] of [[-9, -6, 6], [8, 9, 4.5], [13, -11, 3.4], [-14, 11, 3]]) {
@@ -93,12 +100,12 @@ export function drawSky(ctx, world, cam, time) {
   // sky so the snow country reads as lit, not silhouetted.
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const dawn = ctx.createRadialGradient(VIEW_W * 0.94, VIEW_H * 0.86, 30, VIEW_W * 0.94, VIEW_H * 0.86, VIEW_W * 0.78);
-  dawn.addColorStop(0, 'rgba(255,176,102,0.52)');
-  dawn.addColorStop(0.34, 'rgba(244,128,110,0.30)');
-  dawn.addColorStop(0.68, 'rgba(150,96,150,0.14)');
-  dawn.addColorStop(1, 'rgba(120,80,150,0)');
-  ctx.fillStyle = dawn;
+  const dawnGlow = ctx.createRadialGradient(VIEW_W * 0.94, VIEW_H * 0.86, 30, VIEW_W * 0.94, VIEW_H * 0.86, VIEW_W * 0.78);
+  dawnGlow.addColorStop(0, 'rgba(255,176,102,0.52)');
+  dawnGlow.addColorStop(0.34, 'rgba(244,128,110,0.30)');
+  dawnGlow.addColorStop(0.68, 'rgba(150,96,150,0.14)');
+  dawnGlow.addColorStop(1, 'rgba(120,80,150,0)');
+  ctx.fillStyle = dawnGlow;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const horizonBand = ctx.createLinearGradient(0, VIEW_H * 0.52, 0, VIEW_H);
   horizonBand.addColorStop(0, 'rgba(255,190,130,0)');
@@ -124,7 +131,7 @@ export function drawSky(ctx, world, cam, time) {
       + Math.sin(sx * 0.0075 - drift * 1.5) * amp * 0.34;
     const hemAt = (sx) => topAt(sx) + depth
       + Math.sin(sx * 0.0042 + drift * 1.8 + band) * 34;
-    const a = 0.30 - band * 0.07;
+    const a = (0.30 - band * 0.07) * (pal ? pal.auroraAlpha : 1);
     const g = ctx.createLinearGradient(0, baseY - amp, 0, baseY + depth + amp);
     g.addColorStop(0, 'rgba(62,242,176,0)');
     g.addColorStop(0.30, `rgba(62,242,176,${a})`);
@@ -185,18 +192,23 @@ export function drawSky(ctx, world, cam, time) {
   ctx.restore();
 }
 
-export function drawCountry(ctx, world, cam, time) {
+export function drawCountry(ctx, world, cam, time, dawn = null) {
   // Far and mid ridges (parallax via cam offsets baked into
   // phase), snow-blue and dawn-warmed, each plane lighter than
   // the last so the country has depth instead of one black cut.
-  ridgePath(ctx, { x: cam.x * 0.35, y: cam.y * 0.55 }, 210, 74, 0.0016, 1.7, '#33497a');
-  ridgePath(ctx, { x: cam.x * 0.6, y: cam.y * 0.78 }, 150, 58, 0.0023, 4.2, '#2a3f66');
+  // As dawnbreak raises the sun the whole country warms with it:
+  // indigo ridges at the dark hour, rose-gold snow by morning.
+  const dp = dawn ? dawn.progress : 0;
+  const ridgeFar = dp > 0.75 ? '#7d86b4' : dp > 0.45 ? '#54679c' : '#33497a';
+  const ridgeMid = dp > 0.75 ? '#5f6fa6' : dp > 0.45 ? '#40588c' : '#2a3f66';
+  ridgePath(ctx, { x: cam.x * 0.35, y: cam.y * 0.55 }, 210, 74, 0.0016, 1.7, ridgeFar);
+  ridgePath(ctx, { x: cam.x * 0.6, y: cam.y * 0.78 }, 150, 58, 0.0023, 4.2, ridgeMid);
 
   // The near ridge: real terrain, snow-lit from above.
   const grad = ctx.createLinearGradient(0, VIEW_H * 0.4, 0, VIEW_H);
-  grad.addColorStop(0, '#4d6d9e');
-  grad.addColorStop(0.35, '#38537e');
-  grad.addColorStop(1, '#22365a');
+  grad.addColorStop(0, dp > 0.75 ? '#8aa3c4' : dp > 0.45 ? '#6783ae' : '#4d6d9e');
+  grad.addColorStop(0.35, dp > 0.75 ? '#5f7cab' : dp > 0.45 ? '#4a6794' : '#38537e');
+  grad.addColorStop(1, dp > 0.75 ? '#3d5a86' : dp > 0.45 ? '#2f4a72' : '#22365a');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(-40, VIEW_H + 40);
@@ -903,7 +915,7 @@ export const PLANE_PALETTES = {
 
 export function drawPlane(ctx, cam, plane, scarf, time, opts = {}) {
   const pal = PLANE_PALETTES[opts.palette] || PLANE_PALETTES.player;
-  const scale = opts.scale ?? 1.34;
+  const scale = opts.scale ?? 1.54;
   const [sx, sy] = worldToScreen(cam, plane.x, plane.y);
   // Headlight cone ahead of the nose.
   ctx.save();
@@ -937,7 +949,13 @@ export function drawPlane(ctx, cam, plane, scarf, time, opts = {}) {
   ctx.save();
   ctx.translate(sx, sy);
   ctx.rotate(-plane.pitch);
-  ctx.scale(scale, scale);
+  // Barrel roll: squash around the longitudinal axis by
+  // cos(phase · 2π) — upright, knife-edge, inverted, upright.
+  // The wings foreshorten to a line at knife-edge and the
+  // pilot hangs below the fuselage at the top of the roll.
+  const rollSquash = opts.roll == null ? 1 : Math.cos(opts.roll * Math.PI * 2);
+  ctx.scale(scale, scale * (Math.abs(rollSquash) < 0.14
+    ? Math.sign(rollSquash || 1) * 0.14 : rollSquash));
   const shake = plane.stalled ? Math.sin(time * 47) * 1.6 : 0;
   ctx.translate(0, shake);
 

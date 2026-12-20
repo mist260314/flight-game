@@ -199,4 +199,27 @@ export class PostSound {
     this.tone(1318.5, 0.7, 'sine', 0.035, 0.02);
     this.tone(1975.5, 0.4, 'sine', 0.018, 0.04);
   }
+
+  // Threading an aurora hoop: a green-fire whoosh with a bell in
+  // it. The heart of the hoop rings the full chord.
+  hoop(centre = false) {
+    this.noiseBurst(0.34, 1500, 0.10, 0, 'bandpass', 0.8);
+    const notes = centre ? [1046.5, 1318.5, 1568, 2093] : [880, 1174.66, 1568];
+    notes.forEach((f, i) => this.tone(f, 0.55, 'sine', 0.12, i * 0.055));
+    if (centre) this.tone(2637, 0.7, 'sine', 0.06, 0.2);
+  }
+
+  // Catching Vesper's slipstream: prop wash smoothing into a
+  // rising hum as the drag falls away.
+  slipstream(strength = 0.6) {
+    this.noiseBurst(0.5, 700 + strength * 700, 0.07 + strength * 0.05, 0, 'bandpass', 0.7);
+    this.tone(392, 0.45, 'sine', 0.05, 0, 587.33);
+  }
+
+  // Passing Vesper (or being passed): two wireless blips, up for
+  // an overtake, down when she takes the lead back.
+  overtake(leading = true) {
+    const notes = leading ? [783.99, 1174.66] : [1174.66, 783.99];
+    notes.forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.10, i * 0.11));
+  }
 }

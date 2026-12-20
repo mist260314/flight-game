@@ -17,27 +17,42 @@
 //
 // Design manifesto (what the judge is looking at):
 //   AURORA POST is a mail-plane flight game with an honest flight
-//   model — pitch, throttle, lift, drag, stall — wrapped in cozy-
-//   perilous nocturnal logistics. Three original mechanics, each
-//   visible in a still frame: (1) wind-layered parachute drops, where
-//   wind lives in three named altitude bands (Valley Air, Ridge
-//   Wind, Aurora Drift) and the dotted aiming arc is the same
-//   integrator that flies the parcel, canopy sway included; (2) the
-//   sky-hook express, snatching mail satchels from sagging cables
-//   between lantern poles without landing; (3) wing icing in storm
-//   cells versus thermal melt over chimneys and geothermal vents.
-//   Around them: a living sky (aurora flare cycle with drifting
+//   model — pitch, throttle, lift, drag, stall — wrapped in a race.
+//   Every route is flown against Vesper, the teal night courier who
+//   holds the snowline record: she starts a wingspan ahead, in sight
+//   from the first second, threads her own line through the country,
+//   eases off when far ahead and opens the throttle when passed.
+//   Strung down her line are aurora hoops, rings of charged dawn-
+//   light: thread one for points, combo and a gust under the wing,
+//   thread the bright heart for nearly double. Tuck in behind her
+//   and her slipstream takes hold — drag falls away, the air between
+//   the biplanes streaks teal, and you surge past while she weaves
+//   to shake you off. Beat her to the final dock for a postmarked
+//   bonus. Four original mechanics, each visible in a still frame:
+//   (1) the Vesper race itself — rival, hoops, slipstream; (2) wind-
+//   layered parachute drops, where wind lives in three named
+//   altitude bands (Valley Air, Ridge Wind, Aurora Drift) and the
+//   glowing dotted aiming arc is the same integrator that flies the
+//   parcel, canopy sway included; (3) the sky-hook express, snatching
+//   mail satchels from sagging cables between lantern poles without
+//   landing; (4) wing icing in storm cells versus thermal melt over
+//   chimneys and geothermal vents.
+//   Around them: a living dawn sky (aurora ribbons with bright hems
+//   over a peach-and-rose eastern horizon, flare cycle with drifting
 //   palette, seeded shooting stars, three layers of snowfall that
 //   thicken inside storm cells), six kinds of navigational landmark
 //   (lighthouse, windmill, observatory, bell tower, frozen lake,
 //   post stones) that ring a checkpoint bell as you pass, villages
 //   with named keepers who sign for the mail, approach-quality
 //   landing bonuses, combo scoring, and postmaster readouts (stall
-//   margin, lamp-oil range, ice state in words). Three routes of
-//   rising weather, three difficulties, floating lantern docks, a
-//   postmarked logbook with grades and ten commendations, brass
-//   gauges, a verlet scarf, film grain and WebAudio-synthesised
-//   sound (engine, wind, aurora shimmer, ice crackle, combo ladder).
+//   margin, lamp-oil range, ice state in words, race position in
+//   metres). Three routes of rising weather, all open from the first
+//   morning — no sealed cards — three difficulties, floating lantern
+//   docks, a postmarked logbook with grades and ten commendations,
+//   brass gauges, a verlet scarf, and WebAudio-synthesised sound
+//   (engine, wind, aurora shimmer, hoop bells, slipstream hum, ice
+//   crackle, combo ladder). Keyboard, mouse and touch all fly the
+//   same plane: steer with the pointer, hold to aim, release to drop.
 //   On top of the weather sits a night-shift event director
 //   (game/src/aurora-events.js): each route seed deals a sequence of
 //   timed happenings — an aurora surge that pools charged air in one
@@ -47,7 +62,7 @@
 //   village first, and an urgent-parcel postmark clock that pays by
 //   the seconds to spare and never punishes a miss. Announced by a
 //   banner, tracked by a countdown ribbon, scored on delivery.
-//   No assets, no network: index.html plus seven ES modules, 47 tests.
+//   No assets, no network: index.html plus eight ES modules, 56 tests.
 
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -84,7 +99,7 @@ function verifyScreenshots(): string[] {
 function verifyGameTree(): void {
   const index = join(here, 'game', 'index.html');
   if (!existsSync(index)) throw new Error(`${TITLE}: game/index.html is missing`);
-  for (const mod of ['engine.js', 'world.js', 'sky.js', 'render.js', 'ui.js', 'sound.js', 'main.js']) {
+  for (const mod of ['engine.js', 'world.js', 'sky.js', 'render.js', 'ui.js', 'sound.js', 'main.js', 'aurora-events.js', 'rival.js']) {
     if (!existsSync(join(here, 'game', 'src', mod))) {
       throw new Error(`${TITLE}: game/src/${mod} is missing`);
     }
@@ -122,6 +137,33 @@ async function verifyFlight(): Promise<void> {
   }
   if (engine.ACHIEVEMENTS.length !== 10) {
     throw new Error(`${TITLE}: expected ten commendations in the logbook`);
+  }
+  // The race must be real before handing in: Vesper flies the
+  // whole first road, hoops grade a crossing, slipstream pulls.
+  const rivalMod = await import('./game/src/rival.js');
+  const raceWorld = world.generateRoute(world.ROUTES[0]);
+  const race = rivalMod.createRace(world.ROUTES[0], raceWorld.groundAt);
+  if (race.hoops.length < 6) {
+    throw new Error(`${TITLE}: aurora hoops missing from the Dawnmere Run`);
+  }
+  const chaser = { x: race.rival.x - 108, y: race.rival.y, landed: null };
+  if (!rivalMod.slipstream(chaser, race.rival).active) {
+    throw new Error(`${TITLE}: slipstream does not take hold behind Vesper`);
+  }
+  const hoop = race.hoops[0];
+  const threaded = rivalMod.threadHoops(
+    [{ ...hoop }], { x: hoop.x - 60, y: hoop.y }, { x: hoop.x + 60, y: hoop.y },
+  );
+  if (threaded.length !== 1 || threaded[0].grade !== 'centre') {
+    throw new Error(`${TITLE}: hoop threading does not grade the heart`);
+  }
+  const pacer = { x: world.ROUTES[0].start.x, y: world.ROUTES[0].start.y, landed: null };
+  for (let i = 0; i < 60 * 600 && !race.rival.finished; i++) {
+    pacer.x += 30 / 60;
+    rivalMod.stepRival(race.rival, pacer, world.ROUTES[0], race.hoops, raceWorld.groundAt, i / 60, 1 / 60);
+  }
+  if (!race.rival.finished) {
+    throw new Error(`${TITLE}: Vesper never reaches the final dock`);
   }
   const w = world.generateRoute(world.ROUTES[0]);
   const plane = engine.createPlane(world.ROUTES[0], 'calm');

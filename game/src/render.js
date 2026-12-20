@@ -1,13 +1,16 @@
 // AURORA POST — painting the night country.
 //
-// Art direction (per the Hydrogen review): no flat fills, no neon.
-// Deep indigo sky, emerald-to-violet aurora curtains in 'screen'
-// composite, warm amber lantern light as the only saturated accent,
-// blue-grey silhouette ridges in three parallax planes, film grain
-// over everything, and a brass-and-parchment postal UI. The plane is
-// a layered biplane with a verlet scarf, blurred propeller, parcel
+// Art direction: the last hour before dawn. Indigo up top melting
+// through teal to a peach-and-rose horizon in the east (the way
+// you are flying), smooth emerald-to-violet aurora ribbons in
+// 'screen' composite — broad curtains with a bright lower hem,
+// never ruled stripes — snow country lit blue-grey with a warm
+// rim, villages glowing amber, and Vesper's teal biplane and her
+// aurora hoops burning green-gold against it all. The plane is a
+// layered biplane with a verlet scarf, blurred propeller, parcel
 // sacks under the belly and rime frost that visibly grows on the
-// wings — the mechanics must read in a still screenshot.
+// wings — the mechanics must read in a still screenshot, at a
+// glance, from across the room.
 
 import { mulberry32, clamp, lerp, windAt } from './engine.js';
 
@@ -85,42 +88,115 @@ export function drawSky(ctx, world, cam, time) {
     ctx.beginPath(); ctx.arc(mx + dx, my + dy, r, 0, 7); ctx.fill();
   }
 
-  // Aurora curtains: three drifting sine ribbons, each vertical
-  // slice a gradient from emerald to violet, screened over the sky.
+  // Dawn in the east: a peach-and-rose glow pooled at the right
+  // horizon, the way the mail flies. It warms the whole lower
+  // sky so the snow country reads as lit, not silhouetted.
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const dawn = ctx.createRadialGradient(VIEW_W * 0.94, VIEW_H * 0.86, 30, VIEW_W * 0.94, VIEW_H * 0.86, VIEW_W * 0.78);
+  dawn.addColorStop(0, 'rgba(255,176,102,0.52)');
+  dawn.addColorStop(0.34, 'rgba(244,128,110,0.30)');
+  dawn.addColorStop(0.68, 'rgba(150,96,150,0.14)');
+  dawn.addColorStop(1, 'rgba(120,80,150,0)');
+  ctx.fillStyle = dawn;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const horizonBand = ctx.createLinearGradient(0, VIEW_H * 0.52, 0, VIEW_H);
+  horizonBand.addColorStop(0, 'rgba(255,190,130,0)');
+  horizonBand.addColorStop(1, 'rgba(255,170,110,0.20)');
+  ctx.fillStyle = horizonBand;
+  ctx.fillRect(0, VIEW_H * 0.52, VIEW_W, VIEW_H * 0.48);
+  ctx.restore();
+
+  // Aurora curtains: three broad drifting ribbons. Each is one
+  // smooth path — a waving top edge, a waving hem — filled with
+  // an emerald-to-violet gradient and edged with a bright hem
+  // line, the way real curtains fold. No ruled stripes: the
+  // light is cloth, not a barcode.
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   for (let band = 0; band < 3; band++) {
-    const baseY = 66 + band * 54;
-    const amp = 34 + band * 15;
-    const drift = time * (0.05 + band * 0.02) + band * 2.1;
-    for (let sx = -20; sx < VIEW_W + 20; sx += 5) {
-      const wave = Math.sin(sx * 0.0035 + drift) * amp
-        + Math.sin(sx * 0.009 - drift * 1.6) * amp * 0.35;
-      const top = baseY + wave;
-      const len = 150 + band * 46 + Math.sin(sx * 0.005 + drift * 2) * 42;
-      const g = ctx.createLinearGradient(0, top, 0, top + len);
-      const a = (0.13 - band * 0.028) * (0.72 + 0.28 * Math.sin(sx * 0.021 + drift * 3 + band));
-      g.addColorStop(0, `rgba(62,242,176,0)`);
-      g.addColorStop(0.22, `rgba(62,242,176,${a})`);
-      g.addColorStop(0.62, `rgba(64,196,220,${a * 0.55})`);
-      g.addColorStop(1, `rgba(127,90,240,0)`);
-      ctx.fillStyle = g;
-      ctx.fillRect(sx, top, 12, len);
+    const baseY = 52 + band * 62;
+    const amp = 30 + band * 16;
+    const depth = 168 + band * 52;
+    const drift = time * (0.045 + band * 0.018) + band * 2.1;
+    const topAt = (sx) => baseY
+      + Math.sin(sx * 0.0028 + drift) * amp
+      + Math.sin(sx * 0.0075 - drift * 1.5) * amp * 0.34;
+    const hemAt = (sx) => topAt(sx) + depth
+      + Math.sin(sx * 0.0042 + drift * 1.8 + band) * 34;
+    const a = 0.30 - band * 0.07;
+    const g = ctx.createLinearGradient(0, baseY - amp, 0, baseY + depth + amp);
+    g.addColorStop(0, 'rgba(62,242,176,0)');
+    g.addColorStop(0.30, `rgba(62,242,176,${a})`);
+    g.addColorStop(0.72, `rgba(64,196,220,${a * 0.62})`);
+    g.addColorStop(0.94, `rgba(150,110,246,${a * 0.38})`);
+    g.addColorStop(1, 'rgba(150,110,246,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-30, topAt(-30));
+    for (let sx = -30; sx <= VIEW_W + 30; sx += 24) ctx.lineTo(sx, topAt(sx));
+    for (let sx = VIEW_W + 30; sx >= -30; sx -= 24) ctx.lineTo(sx, hemAt(sx));
+    ctx.closePath();
+    ctx.fill();
+    // The bright lower hem, where the curtain folds catch light.
+    ctx.strokeStyle = `rgba(140,255,205,${a * 0.85})`;
+    ctx.lineWidth = 2.6 - band * 0.5;
+    ctx.beginPath();
+    for (let sx = -30; sx <= VIEW_W + 30; sx += 24) {
+      const y = hemAt(sx) - 6;
+      if (sx === -30) ctx.moveTo(sx, y); else ctx.lineTo(sx, y);
     }
+    ctx.stroke();
+    // A few soft fold shadows drifting inside the cloth.
+    ctx.strokeStyle = `rgba(20,60,70,${a * 0.30})`;
+    ctx.lineWidth = 13;
+    ctx.lineCap = 'round';
+    for (let fold = 0; fold < 4; fold++) {
+      const fx = ((fold * 347 + band * 191 + time * (9 + band * 4)) % (VIEW_W + 240)) - 120;
+      ctx.beginPath();
+      ctx.moveTo(fx, topAt(fx) + 26);
+      ctx.quadraticCurveTo(fx + 22, (topAt(fx) + hemAt(fx)) / 2, fx + 6, hemAt(fx) - 18);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Mid-sky cloud wisps, dawn-lit from below, drifting slowly —
+  // the empty middle of the frame is weather, not void.
+  ctx.save();
+  for (let i = 0; i < 9; i++) {
+    const seed = i * 173.3;
+    const cx = ((seed * 7.1 - cam.x * 0.05 - time * (2.2 + (i % 3))) % (VIEW_W + 420) + VIEW_W + 420) % (VIEW_W + 420) - 210;
+    const cy = 210 + (i % 4) * 74 + Math.sin(seed) * 22;
+    const w = 150 + (i % 3) * 70;
+    const cg = ctx.createRadialGradient(cx, cy, 6, cx, cy, w);
+    cg.addColorStop(0, 'rgba(196,205,232,0.10)');
+    cg.addColorStop(0.62, 'rgba(170,180,218,0.05)');
+    cg.addColorStop(1, 'rgba(160,170,210,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w, w * 0.13, 0, 0, 7);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,196,150,0.06)';
+    ctx.beginPath();
+    ctx.ellipse(cx + w * 0.18, cy + w * 0.07, w * 0.72, w * 0.07, 0, 0, 7);
+    ctx.fill();
   }
   ctx.restore();
 }
 
 export function drawCountry(ctx, world, cam, time) {
-  // Far and mid ridges (parallax via cam offsets baked into phase).
-  ridgePath(ctx, { x: cam.x * 0.35, y: cam.y * 0.55 }, 210, 74, 0.0016, 1.7, '#1a2a44');
-  ridgePath(ctx, { x: cam.x * 0.6, y: cam.y * 0.78 }, 150, 58, 0.0023, 4.2, '#16233a');
+  // Far and mid ridges (parallax via cam offsets baked into
+  // phase), snow-blue and dawn-warmed, each plane lighter than
+  // the last so the country has depth instead of one black cut.
+  ridgePath(ctx, { x: cam.x * 0.35, y: cam.y * 0.55 }, 210, 74, 0.0016, 1.7, '#33497a');
+  ridgePath(ctx, { x: cam.x * 0.6, y: cam.y * 0.78 }, 150, 58, 0.0023, 4.2, '#2a3f66');
 
   // The near ridge: real terrain, snow-lit from above.
   const grad = ctx.createLinearGradient(0, VIEW_H * 0.4, 0, VIEW_H);
-  grad.addColorStop(0, '#2c4266');
-  grad.addColorStop(0.35, '#22334f');
-  grad.addColorStop(1, '#131e31');
+  grad.addColorStop(0, '#4d6d9e');
+  grad.addColorStop(0.35, '#38537e');
+  grad.addColorStop(1, '#22365a');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(-40, VIEW_H + 40);
@@ -132,9 +208,9 @@ export function drawCountry(ctx, world, cam, time) {
   ctx.lineTo(VIEW_W + 40, VIEW_H + 40);
   ctx.closePath();
   ctx.fill();
-  // Snow rim light along the crest.
-  ctx.strokeStyle = 'rgba(196,220,248,0.55)';
-  ctx.lineWidth = 2;
+  // Snow rim light along the crest — dawn peach on the edge.
+  ctx.strokeStyle = 'rgba(255,214,178,0.85)';
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   for (let sx = -40; sx <= VIEW_W + 40; sx += 10) {
     const wx = cam.x + (sx - VIEW_W / 2) / SCALE;
@@ -154,7 +230,7 @@ export function drawCountry(ctx, world, cam, time) {
 }
 
 function drawPines(ctx, world, cam) {
-  ctx.fillStyle = '#101a2c';
+  ctx.fillStyle = '#1d3352';
   const x0 = cam.x - VIEW_W / SCALE, x1 = cam.x + VIEW_W / SCALE;
   for (const p of world.pines) {
     if (p.x < x0 || p.x > x1) continue;
@@ -172,11 +248,11 @@ function drawPines(ctx, world, cam) {
     }
     ctx.fillRect(-1.6, -4, 3.2, 5);
     // Snow dusting on the top tier.
-    ctx.fillStyle = 'rgba(205,225,250,0.35)';
+    ctx.fillStyle = 'rgba(225,238,255,0.55)';
     ctx.beginPath();
     ctx.moveTo(-w * 0.3, -h * 0.86); ctx.lineTo(0, -h * 1.02); ctx.lineTo(w * 0.3, -h * 0.86);
     ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#101a2c';
+    ctx.fillStyle = '#1d3352';
     ctx.restore();
   }
 }
@@ -198,29 +274,33 @@ function drawVillage(ctx, world, cam, v, time) {
     const hx = v.x + (i - v.houses / 2) * 34 + (rng() - 0.5) * 12;
     const gy = world.groundAt(hx);
     const [sx, sy] = worldToScreen(cam, hx, gy);
-    const w = 30 + rng() * 14, h = 20 + rng() * 13;
-    ctx.fillStyle = '#1b2740';
+    const w = 38 + rng() * 17, h = 26 + rng() * 16;
+    ctx.fillStyle = '#31456b';
+    ctx.fillRect(sx - w / 2, sy - h, w, h);
+    // Warm wall wash from the windows.
+    ctx.fillStyle = 'rgba(255,186,110,0.14)';
     ctx.fillRect(sx - w / 2, sy - h, w, h);
     // Snowy pitched roof.
-    ctx.fillStyle = '#31486e';
+    ctx.fillStyle = '#54749f';
     ctx.beginPath();
-    ctx.moveTo(sx - w / 2 - 4, sy - h);
-    ctx.lineTo(sx, sy - h - 13);
-    ctx.lineTo(sx + w / 2 + 4, sy - h);
+    ctx.moveTo(sx - w / 2 - 5, sy - h);
+    ctx.lineTo(sx, sy - h - 16);
+    ctx.lineTo(sx + w / 2 + 5, sy - h);
     ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(210,228,252,0.7)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(235,242,255,0.9)';
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(sx - w / 2 - 4, sy - h); ctx.lineTo(sx, sy - h - 13); ctx.lineTo(sx + w / 2 + 4, sy - h);
+    ctx.moveTo(sx - w / 2 - 5, sy - h); ctx.lineTo(sx, sy - h - 16); ctx.lineTo(sx + w / 2 + 5, sy - h);
     ctx.stroke();
-    // Lit windows.
-    const wins = 2 + Math.floor(rng() * 3);
+    // Lit windows, big enough to read as inhabited from altitude.
+    const wins = 3 + Math.floor(rng() * 3);
     for (let k = 0; k < wins; k++) {
-      const wxp = sx - w / 2 + 6 + rng() * (w - 12);
-      const wyp = sy - h + 6 + rng() * (h - 12);
-      const flicker = 0.75 + 0.25 * Math.sin(time * 3 + rng() * 20);
-      ctx.fillStyle = `rgba(255,190,100,${flicker})`;
-      ctx.fillRect(wxp, wyp, 4.5, 6);
+      const wxp = sx - w / 2 + 6 + rng() * (w - 14);
+      const wyp = sy - h + 7 + rng() * (h - 15);
+      const flicker = 0.82 + 0.18 * Math.sin(time * 3 + rng() * 20);
+      lanternGlow(ctx, wxp + 3, wyp + 4, 17, 0.30 * flicker);
+      ctx.fillStyle = `rgba(255,205,120,${flicker})`;
+      ctx.fillRect(wxp, wyp, 6.5, 8.5);
     }
     // Chimney with drifting smoke.
     if (i % 2 === 0) {
@@ -306,7 +386,7 @@ function drawHookLine(ctx, world, cam, hook, time) {
   for (const side of [-1, 1]) {
     const px = sx + side * span;
     const gy = worldToScreen(cam, hook.x + side * hook.span, world.groundAt(hook.x + side * hook.span))[1];
-    ctx.fillStyle = '#1c2a44';
+    ctx.fillStyle = '#2e4a73';
     ctx.beginPath();
     ctx.moveTo(px - 26, gy);
     ctx.lineTo(px - 7, sy - 6);
@@ -718,24 +798,54 @@ export function drawWindRibbons(ctx, route, cam, time) {
 export function drawDropArc(ctx, cam, prediction, time) {
   if (!prediction) return;
   ctx.save();
-  ctx.fillStyle = 'rgba(255,217,138,0.92)';
+  // The honest arc, drawn like it matters: a glowing dotted
+  // ribbon with a dark keyline so it reads over snow, sky and
+  // aurora alike, dots swelling as the parcel would slow under
+  // its canopy. This is the signature mechanic — it must be the
+  // first thing the eye finds in any frame that shows it.
+  const pts = [];
   let lastDrawn = null;
-  prediction.points.forEach((p, i) => {
+  prediction.points.forEach((p) => {
     const [sx, sy] = worldToScreen(cam, p.x, p.y);
-    if (lastDrawn && Math.hypot(sx - lastDrawn[0], sy - lastDrawn[1]) < 30) return;
+    if (lastDrawn && Math.hypot(sx - lastDrawn[0], sy - lastDrawn[1]) < 26) return;
     lastDrawn = [sx, sy];
-    const r = 2.3 + Math.sin(time * 6 - i * 0.7) * 0.7;
-    ctx.beginPath(); ctx.arc(sx, sy, Math.max(1.2, r), 0, 7); ctx.fill();
+    pts.push([sx, sy]);
   });
-  // Landing marker: a stamped ring where the parcel will come down.
+  // Soft under-glow ribbon.
+  ctx.strokeStyle = 'rgba(255,190,90,0.28)';
+  ctx.lineWidth = 11;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  pts.forEach(([sx, sy], i) => { if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy); });
+  ctx.stroke();
+  pts.forEach(([sx, sy], i) => {
+    const t = pts.length > 1 ? i / (pts.length - 1) : 0;
+    const r = 3.4 + t * 2.6 + Math.sin(time * 6 - i * 0.7) * 0.8;
+    ctx.fillStyle = 'rgba(38,26,14,0.85)';
+    ctx.beginPath(); ctx.arc(sx, sy, r + 1.7, 0, 7); ctx.fill();
+    ctx.fillStyle = i % 3 === 2 ? '#fff3d6' : '#ffd98a';
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
+  });
+  // Landing marker: a stamped double ring where the parcel will
+  // come down, with a flag tick so the eye lands there too.
   const [lx, ly] = worldToScreen(cam, prediction.landingX, prediction.landingY);
   const pulse = 1 + Math.sin(time * 5) * 0.12;
-  ctx.strokeStyle = 'rgba(255,217,138,0.95)';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath(); ctx.ellipse(lx, ly - 2, 20 * pulse, 6 * pulse, 0, 0, 7); ctx.stroke();
+  lanternGlow(ctx, lx, ly - 8, 62, 0.5);
+  ctx.strokeStyle = 'rgba(38,26,14,0.8)';
+  ctx.lineWidth = 5.5;
+  ctx.beginPath(); ctx.ellipse(lx, ly - 2, 30 * pulse, 9.5 * pulse, 0, 0, 7); ctx.stroke();
+  ctx.strokeStyle = '#ffd98a';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath(); ctx.ellipse(lx, ly - 2, 30 * pulse, 9.5 * pulse, 0, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(lx, ly - 2, 13 * pulse, 4.4 * pulse, 0, 0, 7); ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(lx, ly - 26); ctx.lineTo(lx, ly - 10);
+  ctx.moveTo(lx, ly - 40); ctx.lineTo(lx, ly - 12);
   ctx.stroke();
+  ctx.fillStyle = '#ffd98a';
+  ctx.beginPath();
+  ctx.moveTo(lx, ly - 40); ctx.lineTo(lx + 17, ly - 34); ctx.lineTo(lx, ly - 28);
+  ctx.closePath(); ctx.fill();
   ctx.restore();
 }
 
@@ -777,7 +887,23 @@ export function drawParcel(ctx, cam, p, time) {
   ctx.fillRect(sx + 2, sy + 2.5, 4, 4);
 }
 
-export function drawPlane(ctx, cam, plane, scarf, time) {
+// Palettes: you fly varnished wood and postal red; Vesper flies
+// teal and cream with a green scarf, so the two biplanes are
+// tellable apart at any distance, in any light, in a thumbnail.
+export const PLANE_PALETTES = {
+  player: {
+    body: ['#d08a4e', '#a96836', '#7c4a24'], wing: ['#c47447', '#8e4f33'],
+    tail: '#8e4433', stripe: '#c23b2d', scarf: '#e05244', scarfHi: 'rgba(255,180,150,0.65)',
+  },
+  rival: {
+    body: ['#3fa8a0', '#2b7f7c', '#1c5a5e'], wing: ['#57bcb2', '#2f8a86'],
+    tail: '#1f6a6e', stripe: '#f2e3c2', scarf: '#7ef0c0', scarfHi: 'rgba(220,255,238,0.7)',
+  },
+};
+
+export function drawPlane(ctx, cam, plane, scarf, time, opts = {}) {
+  const pal = PLANE_PALETTES[opts.palette] || PLANE_PALETTES.player;
+  const scale = opts.scale ?? 1.34;
   const [sx, sy] = worldToScreen(cam, plane.x, plane.y);
   // Headlight cone ahead of the nose.
   ctx.save();
@@ -794,8 +920,8 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
 
   // Scarf: verlet ribbon behind the pilot, drawn under the fuselage.
   if (scarf && scarf.length > 1) {
-    ctx.strokeStyle = '#d94e41';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = pal.scarf;
+    ctx.lineWidth = 6.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
     scarf.forEach((p, i) => {
@@ -803,19 +929,20 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,170,140,0.6)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = pal.scarfHi;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
   }
 
   ctx.save();
   ctx.translate(sx, sy);
   ctx.rotate(-plane.pitch);
+  ctx.scale(scale, scale);
   const shake = plane.stalled ? Math.sin(time * 47) * 1.6 : 0;
   ctx.translate(0, shake);
 
   // Tail fin + rudder.
-  ctx.fillStyle = '#7e3b2c';
+  ctx.fillStyle = pal.tail;
   ctx.beginPath();
   ctx.moveTo(-26, -2); ctx.lineTo(-38, -17); ctx.lineTo(-30, -18); ctx.lineTo(-20, -5);
   ctx.closePath(); ctx.fill();
@@ -824,11 +951,12 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
   ctx.moveTo(-24, 2); ctx.lineTo(-40, 7); ctx.lineTo(-38, 11); ctx.lineTo(-22, 7);
   ctx.closePath(); ctx.fill();
 
-  // Fuselage: warm varnished wood, specular top edge.
+  // Fuselage: warm varnished wood (or Vesper's teal lacquer),
+  // specular top edge catching the dawn.
   const body = ctx.createLinearGradient(0, -11, 0, 11);
-  body.addColorStop(0, '#c07a44');
-  body.addColorStop(0.45, '#9a5c30');
-  body.addColorStop(1, '#6e3f20');
+  body.addColorStop(0, pal.body[0]);
+  body.addColorStop(0.45, pal.body[1]);
+  body.addColorStop(1, pal.body[2]);
   ctx.fillStyle = body;
   ctx.beginPath();
   ctx.moveTo(-30, -3);
@@ -843,11 +971,11 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
   ctx.moveTo(-26, -5); ctx.quadraticCurveTo(-4, -11, 24, -7);
   ctx.stroke();
   // Postal stripe + roundel.
-  ctx.fillStyle = '#b23a2e';
+  ctx.fillStyle = pal.stripe;
   ctx.fillRect(-18, 1, 34, 4);
   ctx.fillStyle = '#ede2c8';
   ctx.beginPath(); ctx.arc(-8, -3, 5.5, 0, 7); ctx.fill();
-  ctx.fillStyle = '#b23a2e';
+  ctx.fillStyle = pal.stripe;
   ctx.beginPath(); ctx.arc(-8, -3, 3.2, 0, 7); ctx.fill();
 
   // Parcel sacks under the belly — one per parcel still aboard.
@@ -867,7 +995,7 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
   }
 
   // Lower wing, struts, upper wing.
-  ctx.fillStyle = '#8a4a34';
+  ctx.fillStyle = pal.wing[1];
   ctx.beginPath(); ctx.roundRect(-6, 7, 30, 5, 2.5); ctx.fill();
   ctx.strokeStyle = '#3a2818';
   ctx.lineWidth = 2;
@@ -878,8 +1006,8 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
     ctx.stroke();
   }
   const wing = ctx.createLinearGradient(0, -20, 0, -12);
-  wing.addColorStop(0, '#b4663f');
-  wing.addColorStop(1, '#7e4530');
+  wing.addColorStop(0, pal.wing[0]);
+  wing.addColorStop(1, pal.wing[1]);
   ctx.fillStyle = wing;
   ctx.beginPath(); ctx.roundRect(-10, -19, 40, 6.5, 3); ctx.fill();
   ctx.strokeStyle = 'rgba(255,214,170,0.5)';
@@ -954,6 +1082,146 @@ export function drawPlane(ctx, cam, plane, scarf, time) {
   ctx.restore();
 }
 
+// --- The Vesper race, painted -------------------------------------
+// Aurora hoops: rings of charged dawn-light hanging in the sky.
+// Open hoops burn green-gold with a bright heart and slow sparks
+// orbiting the rim; threaded hoops collapse to a fading wreath;
+// missed hoops grey out. The next hoop ahead pulses and carries
+// a small chevron so the eye is led down her line.
+export function drawHoops(ctx, cam, hoops, planeX, time) {
+  if (!hoops) return;
+  const next = hoops.find((h) => h.state === 'open' && h.x >= planeX - 30);
+  for (const hoop of hoops) {
+    const [sx, sy] = worldToScreen(cam, hoop.x, hoop.y);
+    if (sx < -180 || sx > VIEW_W + 180 || sy < -180 || sy > VIEW_H + 180) continue;
+    const r = hoop.r * SCALE;
+    ctx.save();
+    if (hoop.state === 'missed') {
+      ctx.strokeStyle = 'rgba(150,162,190,0.35)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 9]);
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+      continue;
+    }
+    if (hoop.state === 'centre' || hoop.state === 'threaded') {
+      ctx.strokeStyle = hoop.state === 'centre'
+        ? 'rgba(255,233,168,0.75)' : 'rgba(142,240,200,0.55)';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.arc(sx, sy, r * 0.96, 0, 7); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,243,214,0.9)';
+      ctx.font = '700 17px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('✓', sx, sy + 6);
+      ctx.restore();
+      continue;
+    }
+    const isNext = next && hoop.id === next.id;
+    const pulse = isNext ? 1 + Math.sin(time * 4.2) * 0.045 : 1;
+    // Outer glow, then the ring itself in two tones so it reads
+    // as a torus of light, not a drawn circle.
+    const glow = ctx.createRadialGradient(sx, sy, r * 0.55, sx, sy, r * 1.45);
+    glow.addColorStop(0, 'rgba(110,255,190,0)');
+    glow.addColorStop(0.72, `rgba(110,255,190,${isNext ? 0.30 : 0.17})`);
+    glow.addColorStop(1, 'rgba(110,255,190,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(sx, sy, r * 1.45, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(24,70,60,0.85)';
+    ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.arc(sx, sy, r * pulse, 0, 7); ctx.stroke();
+    const ringGrad = ctx.createLinearGradient(sx - r, sy - r, sx + r, sy + r);
+    ringGrad.addColorStop(0, '#a8ffd8');
+    ringGrad.addColorStop(0.5, '#3ee6a8');
+    ringGrad.addColorStop(1, '#ffd98a');
+    ctx.strokeStyle = ringGrad;
+    ctx.lineWidth = 6.4;
+    ctx.beginPath(); ctx.arc(sx, sy, r * pulse, 0, 7); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,240,0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sx, sy, r * pulse - 3.4, Math.PI * 1.05, Math.PI * 1.62); ctx.stroke();
+    // The bright heart: thread this and it pays nearly double.
+    const heart = ctx.createRadialGradient(sx, sy, 1, sx, sy, r * 0.42);
+    heart.addColorStop(0, `rgba(255,243,200,${isNext ? 0.5 : 0.3})`);
+    heart.addColorStop(1, 'rgba(255,243,200,0)');
+    ctx.fillStyle = heart;
+    ctx.beginPath(); ctx.arc(sx, sy, r * 0.42, 0, 7); ctx.fill();
+    // Sparks orbiting the rim.
+    for (let i = 0; i < 7; i++) {
+      const a = time * 0.9 + hoop.spin + (i / 7) * Math.PI * 2;
+      const px = sx + Math.cos(a) * r * pulse;
+      const py = sy + Math.sin(a) * r * pulse;
+      ctx.fillStyle = 'rgba(190,255,225,0.9)';
+      ctx.beginPath(); ctx.arc(px, py, 2.2, 0, 7); ctx.fill();
+    }
+    if (isNext) {
+      // Chevron above the next hoop, bobbing: fly here next.
+      const bob = Math.sin(time * 3.4) * 5;
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.moveTo(sx - 13, sy - r - 30 + bob);
+      ctx.lineTo(sx + 13, sy - r - 30 + bob);
+      ctx.lineTo(sx, sy - r - 14 + bob);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// Vesper's contrail: a teal ribbon of churned dawn air marking
+// her line through the sky, thickest at her tail.
+export function drawRivalTrail(ctx, cam, rival) {
+  if (!rival || !rival.trail || rival.trail.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass === 0 ? 'rgba(80,220,205,0.12)' : 'rgba(170,255,240,0.28)';
+    ctx.lineWidth = pass === 0 ? 9 : 3.2;
+    ctx.beginPath();
+    rival.trail.forEach((p, i) => {
+      const [px, py] = worldToScreen(cam, p.x, p.y + Math.sin(i * 0.55) * 2.2);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Slipstream air: when you are tucked in behind Vesper the
+// churned air between the two planes is drawn as converging
+// streaks, faster and brighter the deeper you sit in it. The
+// mechanic must be visible, not just felt in the physics.
+export function drawSlipstream(ctx, cam, plane, rival, strength, time) {
+  if (!strength || strength <= 0.05 || !rival) return;
+  const [px, py] = worldToScreen(cam, plane.x, plane.y);
+  const [rx, ry] = worldToScreen(cam, rival.x, rival.y);
+  ctx.save();
+  ctx.lineCap = 'round';
+  const lines = 9;
+  for (let i = 0; i < lines; i++) {
+    const f = lines === 1 ? 0.5 : i / (lines - 1);
+    const spread = (f - 0.5) * 2;
+    const wobble = Math.sin(time * 17 + i * 2.3) * 3.2;
+    const x0 = rx - 44;
+    const y0 = ry + spread * 15 + wobble;
+    const x1 = px + 30;
+    const y1 = py + spread * 7 + wobble * 0.5;
+    const mx = (x0 + x1) / 2;
+    const my = (y0 + y1) / 2 + spread * 12;
+    ctx.strokeStyle = `rgba(190,255,238,${(0.12 + strength * 0.4) * (1 - Math.abs(spread) * 0.45)})`;
+    ctx.lineWidth = 1.6 + strength * 2.2;
+    ctx.setLineDash([26, 17]);
+    ctx.lineDashOffset = -time * (260 + strength * 340) - i * 13;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(mx, my, x1, y1);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
 export function drawParticles(ctx, cam, particles) {
   for (const p of particles) {
     const [sx, sy] = worldToScreen(cam, p.x, p.y);
@@ -966,7 +1234,7 @@ export function drawParticles(ctx, cam, particles) {
 export function drawGrainAndVignette(ctx, time) {
   ctx.save();
   ctx.globalCompositeOperation = 'overlay';
-  ctx.globalAlpha = 0.16;
+  ctx.globalAlpha = 0.07;
   const pat = ctx.createPattern(grain(), 'repeat');
   ctx.translate((time * 37) % 256, (time * 53) % 256);
   ctx.fillStyle = pat;
@@ -974,7 +1242,7 @@ export function drawGrainAndVignette(ctx, time) {
   ctx.restore();
   const v = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.95);
   v.addColorStop(0, 'rgba(4,6,14,0)');
-  v.addColorStop(1, 'rgba(4,6,14,0.42)');
+  v.addColorStop(1, 'rgba(4,6,14,0.24)');
   ctx.fillStyle = v;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 }

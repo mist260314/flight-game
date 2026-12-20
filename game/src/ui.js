@@ -305,7 +305,7 @@ export function drawTitle(ctx, game, time) {
   ctx.shadowBlur = 0;
   ctx.font = 'italic 21px Georgia, serif';
   ctx.fillStyle = 'rgba(237,226,200,0.88)';
-  ctx.fillText('Letters above the snowline, delivered by lantern light.', 64, 208);
+  ctx.fillText('Every letter you deliver lifts the sun.', 64, 208);
   ctx.strokeStyle = BRASS;
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(64, 228); ctx.lineTo(470, 228); ctx.stroke();
@@ -360,9 +360,9 @@ export function drawTitle(ctx, game, time) {
   ctx.fillStyle = 'rgba(237,226,200,0.88)';
   ctx.font = '15px Georgia, serif';
   const lines = [
-    '↑ ↓  pitch        W S  throttle        SPACE  hold to aim, release to drop        H  sky-hook',
-    'Mouse / touch: steer with the pointer, hold to aim the drop, release to let go',
-    'Race Vesper: thread her aurora hoops, tuck into her slipstream, beat her to the dock',
+    '↑ ↓  pitch      W S  throttle      SPACE  hold to aim, release to drop      H  sky-hook      R  barrel roll',
+    'Mouse / touch: steer with the pointer, hold to aim the drop, release to let go, double-click to roll',
+    'Race Vesper, thread her hoops, tuck into her slipstream — every deed raises the dawn',
   ];
   lines.forEach((l, i) => ctx.fillText(l, 88, 586 + i * 23));
   ctx.fillStyle = '#ffd98a';
@@ -473,7 +473,7 @@ export function drawResults(ctx, game) {
   ctx.textAlign = 'left';
   ctx.font = '16px Georgia, serif';
   r.lines.forEach((line, i) => {
-    const ly = y + 148 + i * 34;
+    const ly = y + 140 + i * 30;
     ctx.fillStyle = 'rgba(237,226,200,0.85)';
     ctx.fillText(line[0], x + 64, ly);
     ctx.fillStyle = '#ffd98a';

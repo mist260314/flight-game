@@ -25,6 +25,11 @@ import {
   createEventDirector, stepEvents, eventModifiers, onEventDelivery,
   drawEventOverlay,
 } from './aurora-events.js';
+import {
+  createDawn, setDawn, advanceDawn, stepDawn, dawnPercent,
+  dawnBonus, startRoll, rollPhase, recordRollTrail,
+  drawSun, drawCloudSea, drawFlock, drawRollTrail, drawDawnMeter,
+} from './dawnbreak.js';
 
 const canvas = document.getElementById('sky');
 const ctx = canvas.getContext('2d');
@@ -58,6 +63,7 @@ const game = {
   stallBeepAt: 0, thunderAt: 0, flash: 0, shake: 0,
   wasIced: false, finished: false,
   race: null, racePos: null, slipStrength: 0, slipLabel: '',
+  dawn: null,
   hoopsThreadedCount: 0, hoopsTotal: 0,
   vesperLine: '', vesperLineAt: -99,
   pointer: { active: false, down: false, x: 0, y: 0, at: -99 },
@@ -76,6 +82,10 @@ function loadRoute(index) {
   // The Vesper race: she starts a wingspan ahead, in sight from
   // the first second, her aurora hoops strung down her line.
   game.race = createRace(ROUTES[index], game.world.groundAt);
+  // Dawnbreak: the route starts in the last dark hour and every
+  // deed lifts the sun. The title screen poses it at sunrise.
+  game.dawn = createDawn(ROUTES[index].seed);
+  if (game.screen === 'title' || game.screen === 'logbook') setDawn(game.dawn, 0.82);
   game.racePos = { place: 2, gap: -118, label: '2nd · 118 m back' };
   game.slipStrength = 0;
   game.slipLabel = '';
@@ -130,6 +140,36 @@ function burst(x, y, n, color, speed = 26, r = 3, alpha = 0.9) {
   }
 }
 
+// Dawnbreak bookkeeping: a deed lifts the sun, a new hour of
+// morning is announced once, in gold, over the whole sky.
+function liftDawn(kind) {
+  if (!game.dawn) return;
+  const r = advanceDawn(game.dawn, kind);
+  if (r.phaseChanged) {
+    popup(VIEW_W / 2, 116, `☀ ${r.phase.label} — DAWN ${dawnPercent(game.dawn)}%`, '#ffe9a8', 27);
+    sound.auroraChime();
+    burst(game.plane.x + 120, game.plane.y + 60, 30, 'rgba(255,217,138,A)', 42, 3.2);
+  }
+}
+
+// The barrel roll (R): a full aileron roll writing an aurora
+// spiral, shaking rime off the wing. Stunt points, a breath of
+// dawn, and Vesper's professional respect.
+function tryRoll() {
+  if (game.screen !== 'flying' || !game.dawn || game.paused) return;
+  if (!startRoll(game.dawn, game.plane, game.time)) return;
+  const pts = comboPoints(90, game.combo);
+  game.score += pts;
+  game.plane.ice = Math.max(0, game.plane.ice - 0.45);
+  game.plane.vy += 2.4;
+  liftDawn('roll');
+  sound.gustWhoosh(0.9);
+  sound.hoop(false);
+  popup(VIEW_W / 2, 170, `BARREL ROLL +${pts} · ICE SHAKEN LOOSE`, '#8ef0c8', 23);
+  game.vesperLine = '“Show-off. …Again.” — Vesper, on the wireless';
+  game.vesperLineAt = game.time;
+}
+
 // --- Input ---------------------------------------------------------------
 const DIFFS = ['calm', 'breezy', 'tempest'];
 addEventListener('keydown', (e) => {
@@ -159,6 +199,7 @@ addEventListener('keydown', (e) => {
       game.plane.hookOut = !game.plane.hookOut;
       popup(VIEW_W / 2, VIEW_H - 110, game.plane.hookOut ? 'SKY-HOOK OUT' : 'SKY-HOOK IN', '#ede2c8', 17);
     }
+    if (e.code === 'KeyR') tryRoll();
     if (e.code === 'KeyP') game.paused = !game.paused;
     if (e.code === 'KeyM') { sound.setMuted(!sound.muted); popup(VIEW_W / 2, 90, sound.muted ? 'SOUND OFF' : 'SOUND ON', '#ede2c8', 16); }
     if (e.code === 'Escape' && game.paused) { game.paused = false; game.screen = 'title'; loadRoute(game.routeIndex); }
@@ -230,6 +271,7 @@ canvas.addEventListener('pointerup', () => {
     dropParcel();
   }
 });
+canvas.addEventListener('dblclick', () => { tryRoll(); });
 canvas.addEventListener('pointerleave', () => {
   game.pointer.active = false;
   game.pointer.down = false;
@@ -309,6 +351,7 @@ function step(dt) {
     if (game.race.overtakes !== game.lastOvertakes) {
       game.lastOvertakes = game.race.overtakes;
       sound.overtake(true);
+      liftDawn('overtake');
       popup(VIEW_W / 2, 150, 'PAST VESPER — 1st', '#8ef0c8', 24);
     }
     if (slip.active && !plane.landed) {
@@ -340,6 +383,7 @@ function step(dt) {
         plane.vx = Math.min(plane.vx + ev.boost, 68);
         plane.vy += ev.grade === 'centre' ? 2.2 : 1.1;
         game.hoopsThreadedCount = hoopsThreaded(game.race.hoops);
+        liftDawn(ev.grade === 'centre' ? 'centre' : 'hoop');
         sound.hoop(ev.grade === 'centre');
         if (game.combo > 2) sound.comboUp(game.combo);
         burst(ev.hoop.x, ev.hoop.y, ev.grade === 'centre' ? 42 : 28,
@@ -365,6 +409,12 @@ function step(dt) {
     altitude: plane.y,
     wind: route.wind[plane.y < 140 ? 0 : plane.y < 320 ? 1 : 2],
   });
+  // Dawnbreak: the sun climbs toward what the deeds earned, and
+  // a roll in progress writes its aurora spiral.
+  if (game.dawn) {
+    stepDawn(game.dawn, dt);
+    recordRollTrail(game.dawn, plane, game.time);
+  }
   // Advance the night's happenings and let them touch the flight:
   // a surge band the wing is riding lends lift and clears rime.
   if (game.events) {
@@ -404,6 +454,7 @@ function step(dt) {
     landmark.passed = true;
     game.landmarksPassed += 1;
     game.score += 40;
+    liftDawn('landmark');
     sound.landmarkBell();
     popup(VIEW_W / 2, 132, `${landmark.label.toUpperCase()} · +40`, 'rgba(237,226,200,0.95)', 17);
   }
@@ -444,6 +495,7 @@ function step(dt) {
       hook.taken = true;
       plane.parcels = Math.min(plane.parcels + 2, 8);
       game.hooksCaught += 1;
+      liftDawn('hook');
       const pts = comboPoints(250, game.combo);
       game.score += pts;
       game.combo = nextCombo(game.combo, true);
@@ -497,6 +549,8 @@ function step(dt) {
       game.prompt = 'In her slipstream — drag is gone, ride it past her';
     } else if (hoop && game.hoopsThreadedCount === 0 && hoop.x - plane.x < 560 && hoop.x > plane.x) {
       game.prompt = 'Thread the aurora hoop — through the bright heart pays nearly double';
+    } else if (game.dawn && game.dawn.rolls === 0 && game.delivered >= 1 && game.time < 90) {
+      game.prompt = 'Press R to barrel-roll — shake the ice off, write aurora, lift the dawn';
     } else if (game.time < 26 && game.delivered === 0) {
       game.prompt = 'Hold SPACE (or hold the pointer) to aim the drop arc, release to drop';
     }
@@ -533,6 +587,7 @@ function settleParcel(p) {
   if (delivered) {
     target.done = true;
     game.delivered += 1;
+    liftDawn(grade === 'BULLSEYE' ? 'bullseye' : 'delivery');
     const pts = comboPoints(points, game.combo);
     game.score += pts;
     // Night happenings pay on top: festival village, meteor window,
@@ -579,6 +634,7 @@ function landOnDock(dock, prevVy) {
   plane.vx = 0; plane.vy = 0; plane.pitch = 0;
   plane.hookOut = false;
   game.landings += 1;
+  liftDawn('landing');
   const gentle = arrival.label === 'FEATHER ARRIVAL';
   const bonus = arrival.points;
   game.score += bonus;
@@ -606,7 +662,8 @@ function finishRoute(won, subtitle) {
   const vesperBeaten = won && game.race
     && (!game.race.rival.finished || game.race.rival.finishTime > game.time);
   const raceBonus = vesperBeaten ? 300 : 0;
-  const total = game.score + timeBonus + hullBonus + raceBonus;
+  const dawnPts = won && game.dawn ? dawnBonus(game.dawn) : 0;
+  const total = game.score + timeBonus + hullBonus + raceBonus + dawnPts;
   const grade = won ? routeGrade(total, route.par) : '—';
   if (won) {
     sound.fanfare();
@@ -636,6 +693,8 @@ function finishRoute(won, subtitle) {
       ['Landmarks passed', `${game.landmarksPassed || 0} / ${(game.world.landmarks || []).length}`],
       ['Aurora hoops threaded', game.race ? `${hoopsThreaded(game.race.hoops)} / ${game.race.hoops.length}` : '—'],
       ['The Vesper race', vesperBeaten ? `BEATEN · +${raceBonus}` : 'Vesper first to the dock'],
+      ['Dawn raised by hand', game.dawn ? `${dawnPercent(game.dawn)}% · +${dawnPts}` : '—'],
+      ['Barrel rolls', game.dawn ? String(game.dawn.rolls) : '0'],
       ['Flight time', `${formatTime(game.time)} (par ${formatTime(route.parTime)})`],
       ['Time bonus', `+${timeBonus}`],
       ['Hull bonus', `+${hullBonus}`],
@@ -704,9 +763,14 @@ function render(now) {
     cam.x += (Math.random() - 0.5) * game.shake;
     cam.y += (Math.random() - 0.5) * game.shake;
   }
-  drawSky(ctx, game.world, cam, time);
+  drawSky(ctx, game.world, cam, time, game.dawn);
+  if (game.dawn) drawSun(ctx, game.dawn, VIEW_W, VIEW_H, time);
   if (game.sky) drawSkyExtras(ctx, game.sky, VIEW_W, VIEW_H);
-  drawCountry(ctx, game.world, cam, time);
+  drawCountry(ctx, game.world, cam, time, game.dawn);
+  if (game.dawn) {
+    drawCloudSea(ctx, game.dawn, cam, VIEW_W, VIEW_H, time);
+    drawFlock(ctx, game.dawn, VIEW_W, VIEW_H, time);
+  }
   drawWindRibbons(ctx, game.world.route, cam, time);
   if (game.race) drawHoops(ctx, cam, game.race.hoops, game.plane.x, time);
   if (game.prediction) drawDropArc(ctx, cam, game.prediction, time);
@@ -719,7 +783,10 @@ function render(now) {
     drawPlane(ctx, cam, game.race.rival, null, time, { palette: 'rival' });
     drawSlipstream(ctx, cam, game.plane, game.race.rival, game.slipStrength, time);
   }
-  drawPlane(ctx, cam, game.plane, game.scarf, time);
+  if (game.dawn) drawRollTrail(ctx, game.dawn, cam, worldToScreen);
+  drawPlane(ctx, cam, game.plane, game.scarf, time, {
+    roll: game.dawn ? rollPhase(game.dawn, game.time) : null,
+  });
   if (game.flash > 0) {
     ctx.fillStyle = `rgba(220,232,255,${game.flash * 0.5})`;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -731,6 +798,7 @@ function render(now) {
   else if (game.screen === 'logbook') { drawTitle(ctx, game, time); drawLogbook(ctx, game); }
   else if (game.screen === 'flying') {
     drawHUD(ctx, game);
+    if (game.dawn) drawDawnMeter(ctx, game.dawn, VIEW_W - 318, VIEW_H - 128, 300, 112);
     if (game.events) drawEventOverlay(ctx, game.events, VIEW_W, VIEW_H, game.cam.y);
     if (game.paused) drawPaused(ctx);
   }
@@ -740,6 +808,7 @@ function render(now) {
 // Title backdrop: the plane cruising its own route on autopilot.
 function stepTitle(dt) {
   titleTime += dt;
+  if (game.dawn) stepDawn(game.dawn, dt);
   if (game.sky) {
     stepSky(game.sky, dt, { storm: 0, altitude: 340, wind: game.world.route.wind[2] });
   }
@@ -818,6 +887,17 @@ function stageShot(name) {
     game.slipStrength = 0.68;
     game.slipLabel = 'IN HER SLIPSTREAM';
     game.prompt = 'Release to drop — the arc bends with each wind band';
+    // Dawnbreak hero frame: sunrise two-thirds raised by hand,
+    // the aurora spiral of a just-finished barrel roll still
+    // unspooling behind the plane, geese crossing the sun.
+    setDawn(game.dawn, 0.68);
+    game.dawn.rolls = 2;
+    game.dawn.trail = Array.from({ length: 30 }, (_, i) => ({
+      x: game.plane.x - 24 - i * 12,
+      y: game.plane.y + 4,
+      phase: i / 30,
+      age: i * 0.022,
+    }));
     game.cam = { x: target.x - 150, y: target.y + 178 };
     titleTime = 22.6;
     resetScarf();
@@ -845,6 +925,7 @@ function stageShot(name) {
     game.race.hoops.slice(0, 3).forEach((h) => { h.state = 'threaded'; });
     game.hoopsThreadedCount = 4;
     game.racePos = { place: 2, gap: -417, label: '2nd · 417 m back' };
+    setDawn(game.dawn, 0.22);
     game.prompt = 'Sky-hook out — dive through the catch window';
     game.cam = { x: hook.x - 24, y: hook.y + 58 };
     if (storm) { storm.x = hook.x + 190; storm.y = hook.y + 215; }
@@ -860,6 +941,7 @@ function stageShot(name) {
     };
     game.achievements = { 'first-post': true, bullseye: true, hook: true, gentle: true };
     loadRoute(0);
+    setDawn(game.dawn, 0.90);
     game.plane.x = 1500; game.plane.y = 432; game.plane.pitch = 0.08;
     game.plane.vx = 34; game.plane.vy = 4;
     poseRival(1725, 492, 0.06);
@@ -894,6 +976,8 @@ function stageShot(name) {
     game.race.hoops.slice(0, 5).forEach((h) => { h.state = 'threaded'; });
     game.hoopsThreadedCount = 5;
     game.racePos = { place: 2, gap: -436, label: '2nd · 436 m back' };
+    setDawn(game.dawn, 0.96);
+    game.dawn.rolls = 3;
     game.prompt = 'Final Dock — slow, level, gentle to land';
     if (game.events) {
       game.events.banner = {

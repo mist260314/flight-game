@@ -11,9 +11,14 @@ import {
   createSky, stepSky, drawSkyExtras, drawSnow, meteorActive, AURORA_FLARE,
 } from './sky.js';
 import {
-  VIEW_W, VIEW_H, drawSky, drawCountry, drawWindRibbons, drawDropArc,
+  VIEW_W, VIEW_H, SCALE, drawSky, drawCountry, drawWindRibbons, drawDropArc,
   drawParcel, drawPlane, drawParticles, drawGrainAndVignette, worldToScreen,
+  drawHoops, drawRivalTrail, drawSlipstream,
 } from './render.js';
+import {
+  createRace, stepRival, stepRaceBookkeeping, threadHoops,
+  hoopsThreaded, nextHoop, slipstreamLabel, raceSummary, VESPER_LINES,
+} from './rival.js';
 import { drawHUD, drawTitle, drawLogbook, drawResults, drawPaused, formatTime } from './ui.js';
 import { PostSound } from './sound.js';
 import {
@@ -52,6 +57,11 @@ const game = {
   speedKmh: 0, difficultyLabel: '', result: null,
   stallBeepAt: 0, thunderAt: 0, flash: 0, shake: 0,
   wasIced: false, finished: false,
+  race: null, racePos: null, slipStrength: 0, slipLabel: '',
+  hoopsThreadedCount: 0, hoopsTotal: 0,
+  vesperLine: '', vesperLineAt: -99,
+  pointer: { active: false, down: false, x: 0, y: 0, at: -99 },
+  prevPlane: null, slipSoundAt: -99, lastOvertakes: 0,
 };
 
 function loadRoute(index) {
@@ -63,6 +73,18 @@ function loadRoute(index) {
   game.events = createEventDirector((ROUTES[index].seed || 1) + 7919, {
     villages: game.world.targets.map((t) => t.village),
   });
+  // The Vesper race: she starts a wingspan ahead, in sight from
+  // the first second, her aurora hoops strung down her line.
+  game.race = createRace(ROUTES[index], game.world.groundAt);
+  game.racePos = { place: 2, gap: -118, label: '2nd · 118 m back' };
+  game.slipStrength = 0;
+  game.slipLabel = '';
+  game.hoopsThreadedCount = 0;
+  game.hoopsTotal = game.race.hoops.length;
+  game.vesperLine = VESPER_LINES.start;
+  game.vesperLineAt = 0;
+  game.prevPlane = null;
+  game.lastOvertakes = 0;
   game.landmarksPassed = 0;
   game.hookChimed = false;
   game.wasInThermalIce = false;
@@ -119,7 +141,7 @@ addEventListener('keydown', (e) => {
   if (game.screen === 'title') {
     if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3') {
       const i = Number(e.code.slice(-1)) - 1;
-      if (i <= game.unlocked) { game.routeIndex = i; loadRoute(i); }
+      game.routeIndex = i; loadRoute(i); // every post road is open
     }
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       const d = DIFFS.indexOf(game.difficulty) + (e.code === 'ArrowRight' ? 1 : -1);
@@ -154,7 +176,64 @@ addEventListener('keyup', (e) => {
     dropParcel();
   }
 });
-canvas.addEventListener('pointerdown', () => sound.ensure());
+// Pointer flight: mouse and touch fly the same plane. Move the
+// pointer and the nose follows its altitude; hold to aim the
+// drop arc, release to let the parcel go. On the title screen
+// the cards and posting buttons are clickable, and clicking the
+// selected route takes off. Keyboard pilots lose nothing.
+function pointerPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) / rect.width * VIEW_W,
+    y: (e.clientY - rect.top) / rect.height * VIEW_H,
+  };
+}
+canvas.addEventListener('pointermove', (e) => {
+  const p = pointerPos(e);
+  game.pointer = { ...game.pointer, active: true, x: p.x, y: p.y, at: game.time + titleTime };
+});
+canvas.addEventListener('pointerdown', (e) => {
+  sound.ensure();
+  const p = pointerPos(e);
+  game.pointer = { active: true, down: true, x: p.x, y: p.y, at: game.time + titleTime };
+  if (game.screen === 'title') {
+    for (let i = 0; i < ROUTES.length; i++) {
+      const x = 64 + i * 272, y = 268;
+      if (p.x >= x && p.x <= x + 252 && p.y >= y && p.y <= y + 168) {
+        if (game.routeIndex === i) startFlight();
+        else { game.routeIndex = i; loadRoute(i); }
+        return;
+      }
+    }
+    DIFFS.forEach((d, i) => {
+      const x = 88 + i * 168;
+      if (p.x >= x && p.x <= x + 152 && p.y >= 518 && p.y <= 554) {
+        game.difficulty = d;
+        store.set('difficulty', d);
+        loadRoute(game.routeIndex);
+      }
+    });
+    if (p.x >= 896 && p.x <= 1216 && p.y >= 472 && p.y <= 668) game.screen = 'logbook';
+  } else if (game.screen === 'logbook') {
+    game.screen = 'title';
+  } else if (game.screen === 'flying' && !game.plane.landed && game.plane.parcels > 0) {
+    game.aiming = true;
+  } else if (game.screen === 'results') {
+    game.screen = 'title';
+    loadRoute(game.routeIndex);
+  }
+});
+canvas.addEventListener('pointerup', () => {
+  game.pointer.down = false;
+  if (game.screen === 'flying' && game.aiming) {
+    game.aiming = false;
+    dropParcel();
+  }
+});
+canvas.addEventListener('pointerleave', () => {
+  game.pointer.active = false;
+  game.pointer.down = false;
+});
 
 function startFlight() {
   loadRoute(game.routeIndex);
@@ -183,6 +262,17 @@ function step(dt) {
     pitch: (game.keys.has('ArrowUp') ? 1 : 0) - (game.keys.has('ArrowDown') ? 1 : 0),
     throttle: (game.keys.has('KeyW') ? 1 : 0) - (game.keys.has('KeyS') ? 1 : 0),
   };
+  // Pointer steering: the nose chases the pointer's altitude,
+  // and the throttle eases itself to a cruise the wing likes.
+  // Any pitch key overrides instantly — hands on keys win.
+  if (game.pointer.active && input.pitch === 0 && !plane.landed) {
+    const pointerWorldY = game.cam.y + (VIEW_H * 0.58 - game.pointer.y) / SCALE;
+    input.pitch = clamp((pointerWorldY - plane.y) / 85, -1, 1);
+    if (input.throttle === 0) {
+      input.throttle = clamp((0.68 - plane.throttle) * 3, -1, 1);
+    }
+  }
+  game.prevPlane = { x: plane.x, y: plane.y };
 
   const wasLanded = plane.landed;
   const prevVy = plane.vy, prevHull = plane.hull;
@@ -206,6 +296,68 @@ function step(dt) {
   }
 
   game.speedKmh = airspeed(plane, route) * 3.6;
+
+  // The Vesper race, stepped with the flight: she flies her
+  // line, hoops grade your crossing, her slipstream pulls.
+  if (game.race && !plane.dead) {
+    stepRival(game.race.rival, plane, route, game.race.hoops,
+      world.groundAt, game.time, dt, game.difficulty);
+    const { pos, slip } = stepRaceBookkeeping(game.race, plane, game.time, dt);
+    game.racePos = pos;
+    game.slipStrength = slip.active ? slip.strength : 0;
+    game.slipLabel = slipstreamLabel(game.slipStrength);
+    if (game.race.overtakes !== game.lastOvertakes) {
+      game.lastOvertakes = game.race.overtakes;
+      sound.overtake(true);
+      popup(VIEW_W / 2, 150, 'PAST VESPER — 1st', '#8ef0c8', 24);
+    }
+    if (slip.active && !plane.landed) {
+      // Drag falls away in her churned air: a real surge, capped
+      // so it is a slingshot past her, not a rocket.
+      plane.vx = Math.min(plane.vx + slip.strength * 10.5 * dt, 66);
+      if (game.time - game.slipSoundAt > 3.2) {
+        game.slipSoundAt = game.time;
+        sound.slipstream(slip.strength);
+      }
+      if (Math.random() < dt * 22) {
+        burst(plane.x - 18, plane.y, 1, 'rgba(170,255,238,A)', 12, 2.2, 0.55);
+      }
+    }
+    if (game.race.vesperLine !== game.vesperLine) {
+      game.vesperLine = game.race.vesperLine;
+      game.vesperLineAt = game.time;
+    }
+    // Aurora hoops: crossing-graded, combo-feeding, gust-giving.
+    if (!plane.landed && game.prevPlane) {
+      for (const ev of threadHoops(game.race.hoops, game.prevPlane, plane)) {
+        if (ev.grade === 'missed') {
+          popup(VIEW_W / 2, 196, 'HOOP MISSED BY A WINGSPAN', '#aab6d4', 16);
+          continue;
+        }
+        const pts = comboPoints(ev.points, game.combo);
+        game.score += pts;
+        game.combo = nextCombo(game.combo, true);
+        plane.vx = Math.min(plane.vx + ev.boost, 68);
+        plane.vy += ev.grade === 'centre' ? 2.2 : 1.1;
+        game.hoopsThreadedCount = hoopsThreaded(game.race.hoops);
+        sound.hoop(ev.grade === 'centre');
+        if (game.combo > 2) sound.comboUp(game.combo);
+        burst(ev.hoop.x, ev.hoop.y, ev.grade === 'centre' ? 42 : 28,
+          'rgba(142,240,200,A)', 40, 3.2);
+        burst(ev.hoop.x, ev.hoop.y, 16, 'rgba(255,217,138,A)', 30, 2.6);
+        popup(VIEW_W / 2, 170,
+          ev.grade === 'centre'
+            ? `HOOP HEART +${pts} · GUST UNDER THE WING`
+            : `AURORA HOOP +${pts}`,
+          ev.grade === 'centre' ? '#ffe9a8' : '#8ef0c8',
+          ev.grade === 'centre' ? 25 : 22);
+        if (ev.grade === 'centre') {
+          game.vesperLine = VESPER_LINES.centre;
+          game.vesperLineAt = game.time;
+        }
+      }
+    }
+  }
   // The living sky: aurora cycle, seeded meteors, layered snow
   // whose density follows the storm the plane is actually in.
   stepSky(game.sky, dt, {
@@ -335,7 +487,21 @@ function step(dt) {
       ? 'Route complete!'
       : 'Refuelled & reloaded — hold W to roll off and fly';
   }
-  if (game.aiming) game.prompt = 'Release SPACE to drop — the arc bends with the wind';
+  // First-minute teaching, in the sky where it is needed: the
+  // race and the hoops introduce themselves, then shut up.
+  if (!game.prompt && !plane.landed) {
+    const hoop = game.race ? nextHoop(game.race.hoops, plane.x) : null;
+    if (game.time < 7) {
+      game.prompt = '↑↓ pitch · W/S throttle — or steer with the pointer. Vesper is ahead: catch her';
+    } else if (game.slipStrength > 0.2) {
+      game.prompt = 'In her slipstream — drag is gone, ride it past her';
+    } else if (hoop && game.hoopsThreadedCount === 0 && hoop.x - plane.x < 560 && hoop.x > plane.x) {
+      game.prompt = 'Thread the aurora hoop — through the bright heart pays nearly double';
+    } else if (game.time < 26 && game.delivered === 0) {
+      game.prompt = 'Hold SPACE (or hold the pointer) to aim the drop arc, release to drop';
+    }
+  }
+  if (game.aiming) game.prompt = 'Release to drop — the arc bends with each wind band';
 
   // Death / completion.
   if (plane.dead && !game.finished) finishRoute(false, 'The little plane came down in the snow.');
@@ -435,7 +601,12 @@ function finishRoute(won, subtitle) {
   const route = game.world.route;
   const timeBonus = won ? Math.max(0, Math.round((route.parTime - game.time) * 3)) : 0;
   const hullBonus = won ? Math.round(game.plane.hull * 2) : 0;
-  const total = game.score + timeBonus + hullBonus;
+  // The race settles at the dock: beat Vesper home for a stamp
+  // and a bonus worth chasing; lose and she signs the manifest.
+  const vesperBeaten = won && game.race
+    && (!game.race.rival.finished || game.race.rival.finishTime > game.time);
+  const raceBonus = vesperBeaten ? 300 : 0;
+  const total = game.score + timeBonus + hullBonus + raceBonus;
   const grade = won ? routeGrade(total, route.par) : '—';
   if (won) {
     sound.fanfare();
@@ -463,6 +634,8 @@ function finishRoute(won, subtitle) {
       ['Sky-hook snatches', String(game.hooksCaught)],
       ['Dock landings', String(game.landings)],
       ['Landmarks passed', `${game.landmarksPassed || 0} / ${(game.world.landmarks || []).length}`],
+      ['Aurora hoops threaded', game.race ? `${hoopsThreaded(game.race.hoops)} / ${game.race.hoops.length}` : '—'],
+      ['The Vesper race', vesperBeaten ? `BEATEN · +${raceBonus}` : 'Vesper first to the dock'],
       ['Flight time', `${formatTime(game.time)} (par ${formatTime(route.parTime)})`],
       ['Time bonus', `+${timeBonus}`],
       ['Hull bonus', `+${hullBonus}`],
@@ -535,9 +708,17 @@ function render(now) {
   if (game.sky) drawSkyExtras(ctx, game.sky, VIEW_W, VIEW_H);
   drawCountry(ctx, game.world, cam, time);
   drawWindRibbons(ctx, game.world.route, cam, time);
+  if (game.race) drawHoops(ctx, cam, game.race.hoops, game.plane.x, time);
   if (game.prediction) drawDropArc(ctx, cam, game.prediction, time);
   for (const p of game.parcelsInAir) drawParcel(ctx, cam, p, time);
   drawParticles(ctx, cam, game.particles);
+  // Vesper first, then the churned air between you, then you —
+  // the race reads back-to-front like the sky does.
+  if (game.race) {
+    drawRivalTrail(ctx, cam, game.race.rival);
+    drawPlane(ctx, cam, game.race.rival, null, time, { palette: 'rival' });
+    drawSlipstream(ctx, cam, game.plane, game.race.rival, game.slipStrength, time);
+  }
   drawPlane(ctx, cam, game.plane, game.scarf, time);
   if (game.flash > 0) {
     ctx.fillStyle = `rgba(220,232,255,${game.flash * 0.5})`;
@@ -568,6 +749,21 @@ function stepTitle(dt) {
   plane.pitch = Math.cos(titleTime * 0.5) * 0.16;
   plane.vx = 30; plane.vy = Math.cos(titleTime * 0.5) * 23;
   if (plane.x > game.world.route.length - 700) plane.x = 300;
+  // Vesper cruises the title sky beside you, a wingspan ahead —
+  // the race is the first thing a new pilot sees.
+  if (game.race) {
+    const rival = game.race.rival;
+    rival.x = plane.x + 215 + Math.sin(titleTime * 0.34) * 36;
+    rival.y = plane.y + 58 + Math.sin(titleTime * 0.62 + 1.4) * 26;
+    rival.vx = 33; rival.vy = Math.cos(titleTime * 0.62 + 1.4) * 16;
+    rival.pitch = Math.cos(titleTime * 0.62 + 1.4) * 0.14;
+    const tail = { x: rival.x - 30, y: rival.y - 4 };
+    const lastTail = rival.trail[0];
+    if (!lastTail || Math.hypot(tail.x - lastTail.x, tail.y - lastTail.y) > 11) {
+      rival.trail.unshift(tail);
+      if (rival.trail.length > 40) rival.trail.pop();
+    }
+  }
   game.cam.x = lerp(game.cam.x, plane.x + 220, Math.min(1, dt * 2));
   game.cam.y = lerp(game.cam.y, 320, Math.min(1, dt * 2));
   updateScarf(dt);
@@ -575,50 +771,65 @@ function stepTitle(dt) {
 }
 
 // --- Screenshot staging ------------------------------------------------------
-// ?shot=title|drop|storm|dock poses deterministic scenes for the
-// entry screenshots: the same country the judge will fly.
+// ?shot=race|storm|title|dock poses deterministic scenes for the
+// entry screenshots: the same country, race and dawn the judge
+// will fly. Gameplay first — the hero frame is the race itself,
+// slipstream, hoop, aiming arc and village in one glance.
+function poseRival(x, y, pitch = 0.05) {
+  const rival = game.race.rival;
+  rival.x = x; rival.y = y; rival.pitch = pitch;
+  rival.vx = 38; rival.vy = Math.sin(pitch) * 30; rival.throttle = 0.72;
+  rival.trail = Array.from({ length: 34 }, (_, i) => ({
+    x: x - 30 - i * 13,
+    y: y - 4 - Math.sin(i * 0.42) * 5 + i * 0.55,
+  }));
+}
+function poseHoop(index, x, y, state = 'open') {
+  const hoop = game.race.hoops[index];
+  if (hoop) { hoop.x = x; hoop.y = y; hoop.state = state; }
+}
 function stageShot(name) {
-  if (name === 'title') {
-    game.routeIndex = 0;
-    loadRoute(0);
-    game.plane.x = 1500; game.plane.y = 430; game.plane.pitch = 0.08;
-    game.plane.vx = 34; game.plane.vy = 4;
-    game.cam = { x: 1212, y: 258 };
-    titleTime = 14.2;
-    resetScarf();
-    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
-    game.screen = 'title';
-  } else if (name === 'drop') {
+  if (name === 'race' || name === 'drop') {
     game.routeIndex = 0;
     loadRoute(0);
     const target = game.world.targets[1];
-    game.plane.x = target.x - 386;
-    game.plane.y = target.y + 330;
-    game.plane.vx = 33; game.plane.vy = 1;
-    game.plane.pitch = 0.05;
-    game.plane.throttle = 0.62;
+    game.plane.x = target.x - 336;
+    game.plane.y = target.y + 335;
+    game.plane.vx = 36; game.plane.vy = 2;
+    game.plane.pitch = 0.06;
+    game.plane.throttle = 0.68;
     game.aiming = true;
     game.prediction = predictDrop(game.plane, game.world.route, game.world.groundAt);
-    const mid = createParcel({ ...game.plane, x: target.x - 120, y: target.y + 210, vx: 14, vy: -5 });
+    const mid = createParcel({ ...game.plane, x: target.x - 88, y: target.y + 192, vx: 13, vy: -5 });
     mid.age = 2.2;
     game.parcelsInAir = [mid];
     game.delivered = 1;
     game.world.targets[0].done = true;
-    game.score = 540; game.combo = 2; game.time = 96;
-    game.speedKmh = 118;
-    game.cam = { x: target.x - 120, y: target.y + 210 };
+    game.score = 760; game.combo = 3; game.time = 96;
+    game.speedKmh = 129;
+    // Vesper a slipstream ahead, her next hoop beyond her, two
+    // hoops already threaded behind you.
+    poseRival(game.plane.x + 188, game.plane.y + 40, 0.07);
+    poseHoop(0, game.plane.x - 560, game.plane.y - 30, 'centre');
+    poseHoop(1, game.plane.x - 485, game.plane.y + 44, 'threaded');
+    poseHoop(2, game.plane.x + 372, game.plane.y + 34, 'open');
+    game.hoopsThreadedCount = 2;
+    game.racePos = { place: 2, gap: -188, label: '2nd · 188 m back' };
+    game.slipStrength = 0.68;
+    game.slipLabel = 'IN HER SLIPSTREAM';
+    game.prompt = 'Release to drop — the arc bends with each wind band';
+    game.cam = { x: target.x - 150, y: target.y + 178 };
     titleTime = 22.6;
     resetScarf();
     for (let i = 0; i < 40; i++) updateScarf(1 / 30);
     game.screen = 'flying';
   } else if (name === 'storm') {
     game.routeIndex = 2;
-    game.unlocked = 2;
     loadRoute(2);
     const hook = game.world.hooks[1] || game.world.hooks[0];
     const storm = game.world.storms[1] || game.world.storms[0];
-    game.plane.x = hook.x - 215;
-    game.plane.y = hook.y + 92;
+    game.plane.x = hook.x - 232;
+    game.plane.y = hook.y + 108;
     game.plane.vx = 47; game.plane.vy = -17;
     game.plane.pitch = -0.38;
     game.plane.throttle = 0.86;
@@ -626,72 +837,98 @@ function stageShot(name) {
     game.plane.hookOut = true;
     game.delivered = 3;
     game.world.targets.slice(0, 3).forEach((t) => { t.done = true; });
-    game.score = 1620; game.combo = 3; game.time = 204;
+    game.score = 1880; game.combo = 3; game.time = 204;
     game.speedKmh = 169;
-    game.flash = 0.16;
-    game.cam = { x: hook.x - 40, y: hook.y + 70 };
-    if (storm) { storm.x = hook.x + 160; storm.y = hook.y + 190; }
+    game.flash = 0.10;
+    poseRival(hook.x + 185, hook.y + 158, -0.12);
+    poseHoop(3, hook.x + 42, hook.y + 172, 'open');
+    game.race.hoops.slice(0, 3).forEach((h) => { h.state = 'threaded'; });
+    game.hoopsThreadedCount = 4;
+    game.racePos = { place: 2, gap: -417, label: '2nd · 417 m back' };
+    game.prompt = 'Sky-hook out — dive through the catch window';
+    game.cam = { x: hook.x - 24, y: hook.y + 58 };
+    if (storm) { storm.x = hook.x + 190; storm.y = hook.y + 215; }
     titleTime = 31.4;
     resetScarf();
     for (let i = 0; i < 40; i++) updateScarf(1 / 30);
     game.screen = 'flying';
+  } else if (name === 'title') {
+    game.routeIndex = 0;
+    game.best = {
+      dawnmere: { score: 2210, grade: 'S' },
+      'glass-fjord': { score: 2680, grade: 'A' },
+    };
+    game.achievements = { 'first-post': true, bullseye: true, hook: true, gentle: true };
+    loadRoute(0);
+    game.plane.x = 1500; game.plane.y = 432; game.plane.pitch = 0.08;
+    game.plane.vx = 34; game.plane.vy = 4;
+    poseRival(1725, 492, 0.06);
+    poseHoop(2, 1910, 528, 'open');
+    game.cam = { x: 1396, y: 302 };
+    titleTime = 14.2;
+    resetScarf();
+    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
+    game.screen = 'title';
   } else if (name === 'dock') {
     game.routeIndex = 1;
-    game.unlocked = 2;
     game.best = {
-      dawnmere: { score: 1910, grade: 'A' },
+      dawnmere: { score: 2210, grade: 'S' },
       'glass-fjord': { score: 2680, grade: 'S' },
     };
     game.achievements = { 'first-post': true, bullseye: true, hook: true, gentle: true, frost: true };
     loadRoute(1);
     const dock = game.world.docks[game.world.docks.length - 1];
-    game.plane.x = dock.x - 30;
-    game.plane.y = dock.y + 13;
-    game.plane.landed = dock.id;
-    game.plane.vx = 0; game.plane.vy = 0; game.plane.pitch = 0;
+    // Final approach, not a results panel: deck, gasbag, festival
+    // banner, Vesper already circling the dock, hoop on the line.
+    game.plane.x = dock.x - 268;
+    game.plane.y = dock.y + 42;
+    game.plane.vx = 24; game.plane.vy = -2;
+    game.plane.pitch = -0.05;
+    game.plane.throttle = 0.42;
     game.plane.parcels = 0;
     game.delivered = game.world.route.drops;
     game.world.targets.forEach((t) => { t.done = true; });
-    game.score = 2340; game.time = 238; game.speedKmh = 0;
-    game.cam = { x: dock.x - 335, y: dock.y + 40 };
+    game.score = 2640; game.combo = 4; game.time = 238; game.speedKmh = 86;
+    poseRival(dock.x + 168, dock.y + 132, 0.10);
+    poseHoop(5, dock.x - 96, dock.y + 158, 'open');
+    game.race.hoops.slice(0, 5).forEach((h) => { h.state = 'threaded'; });
+    game.hoopsThreadedCount = 5;
+    game.racePos = { place: 2, gap: -436, label: '2nd · 436 m back' };
+    game.prompt = 'Final Dock — slow, level, gentle to land';
+    if (game.events) {
+      game.events.banner = {
+        title: 'VILLAGE FESTIVAL', glyph: '✦', mood: 'live',
+        detail: 'Lanterns up over the fjord — the last letters come home by festival light',
+        color: '#ffb37a', age: 1.2, life: 7,
+      };
+    }
+    game.cam = { x: dock.x - 118, y: dock.y + 94 };
     titleTime = 40.8;
     resetScarf();
-    game.result = {
-      title: 'ROUTE COMPLETE',
-      subtitle: 'Every letter home before the aurora faded.',
-      grade: 'S', score: 2680,
-      lines: [
-        ['Parcels delivered', '5 / 5'],
-        ['Sky-hook snatches', '2'],
-        ['Dock landings', '3'],
-        ['Flight time', '3:58 (par 4:20)'],
-        ['Time bonus', '+66'],
-        ['Hull bonus', '+184'],
-      ],
-      nextLabel: 'ENTER — back to the route board (next road open)',
-    };
-    game.screen = 'results';
+    for (let i = 0; i < 40; i++) updateScarf(1 / 30);
+    game.screen = 'flying';
   }
-  // Deterministic sky for the stills: a meteor over the title, a
-  // full aurora flare behind the drop, thick snow in the storm.
+  // Deterministic sky for the stills: a meteor over the race, a
+  // full aurora flare behind it, thick snow in the storm.
   if (game.sky) {
     const skyEnv = {
-      title: { storm: 0, altitude: 430, wind: 8 },
-      drop: { storm: 0, altitude: 380, wind: 5 },
-      storm: { storm: 0.85, altitude: 420, wind: 17 },
-      dock: { storm: 0.1, altitude: 320, wind: 6 },
+      race: { storm: 0, altitude: 400, wind: 5 },
+      drop: { storm: 0, altitude: 400, wind: 5 },
+      title: { storm: 0, altitude: 450, wind: 8 },
+      storm: { storm: 0.85, altitude: 440, wind: 17 },
+      dock: { storm: 0.08, altitude: 340, wind: 6 },
     }[name] || { storm: 0, altitude: 340, wind: 5 };
     for (let i = 0; i < 240; i++) stepSky(game.sky, 1 / 30, skyEnv);
-    if (name === 'title' || name === 'drop') {
-      game.sky.intensity = 0.92;
+    if (name === 'title' || name === 'race' || name === 'drop') {
+      game.sky.intensity = 0.95;
       game.sky.meteors = [{
-        x: 880, y: 96, vx: 700, vy: 300, life: 0.42, maxLife: 1.3,
+        x: 905, y: 84, vx: 700, vy: 300, life: 0.42, maxLife: 1.3,
         trail: Array.from({ length: 22 }, (_, i) => ({
-          x: 880 - i * 13.5, y: 96 - i * 5.8,
+          x: 905 - i * 13.5, y: 84 - i * 5.8,
         })),
       }];
     }
-    if (name === 'storm') game.sky.density = 1.3;
+    if (name === 'storm') game.sky.density = 1.25;
   }
   game.shotFrozen = true;
 }
